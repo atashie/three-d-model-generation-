@@ -1185,3 +1185,94 @@ def test_centre_line_is_the_smoothed_points_paint_lines_draws_around():
     graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])),
                        shape=(len(points),) * 2)
     assert connected_components(graph, directed=False)[0] == 1
+
+
+# --- cut_lines: thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 2) ---------------
+
+GAP = 9                  # a label outside the test palette, as the caller's gap label
+
+
+def cut_lines(fine, supersample, ridges, width_px, gap_label=GAP, smooth_px=RIDGE_SMOOTH_PX):
+    """tdmg.color_lines.cut_lines with the registry's ridge smoothing."""
+    return color_lines.cut_lines(fine, supersample, ridges, width_px, smooth_px=smooth_px,
+                                 gap_label=gap_label)
+
+
+def test_cut_is_the_band_draw_paints_on_one_color():
+    # The same discs around the same smoothed ridge: on a map of one color, the cut
+    # pixels are exactly the pixels draw_lines paints, so the groove is DRAW_W wide.
+    fine = np.full((60 * S, 200 * S), HOST, np.uint8)
+    cut, counts = cut_lines(fine, S, [straight_ridge()], DRAW_W)
+    drawn = draw_lines(fine, S, [(INK, HOST, straight_ridge())], DRAW_W)
+    assert np.array_equal(cut == GAP, drawn == INK)
+    assert counts == (int((cut == GAP).sum()),)
+    across = (cut == GAP).sum(axis=0)
+    cols = np.arange(int(23.25 * S), int(176.75 * S))
+    assert np.all(np.abs(across[cols] - DRAW_W * S) <= 1)
+    # Every other pixel keeps its label.
+    assert np.array_equal(cut[cut != GAP], fine[cut != GAP])
+
+
+def test_cut_takes_every_color_but_outside():
+    # A groove holds no plastic, whatever the color under it; outside the model stays
+    # outside.
+    fine = np.full((60 * S, 200 * S), HOST, np.int16)
+    fine[:, 400:440] = THIRD
+    fine[:, 500:540] = INK
+    fine[:, 600:640] = OUTSIDE
+    cut, (n,) = cut_lines(fine, S, [straight_ridge()], DRAW_W)
+    plain = cut_lines(np.full_like(fine, HOST), S, [straight_ridge()], DRAW_W)[0]
+    band = plain == GAP
+    keep_out = np.zeros_like(band)
+    keep_out[:, 600:640] = True
+    assert np.array_equal(cut == GAP, band & ~keep_out)
+    assert (cut[:, 600:640] == OUTSIDE).all()
+    assert n == int((band & ~keep_out).sum())
+
+
+def test_cut_counts_only_pixels_it_changes():
+    fine = np.full((60 * S, 200 * S), HOST, np.uint8)
+    ridge = straight_ridge()
+    once, (n,) = cut_lines(fine, S, [ridge], DRAW_W)
+    twice, counts = cut_lines(fine, S, [ridge, ridge], DRAW_W)
+    assert np.array_equal(once, twice) and counts == (n, 0)
+
+
+def test_cut_refuses_a_gap_label_already_in_the_map():
+    # The gap label must be outside the map's labels, or a groove could not be told from
+    # a color (quality review of gap Tasks 1-2, M3).
+    fine = np.full((60 * S, 200 * S), HOST, np.uint8)
+    fine[0, 0] = GAP
+    with pytest.raises(ColorError, match="gap_label 9 is already a label of the map"):
+        cut_lines(fine, S, [straight_ridge()], DRAW_W)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.int16, np.int32, np.int64])
+def test_cut_input_unchanged_dtype_kept(dtype):
+    fine = np.full((60 * S, 200 * S), HOST, dtype)
+    before = fine.copy()
+    cut, _ = cut_lines(fine, S, [straight_ridge()], DRAW_W)
+    assert np.array_equal(fine, before) and cut.dtype == fine.dtype
+    assert cut.shape == fine.shape and cut.flags.writeable
+
+
+@pytest.mark.parametrize("args, kw, match", [
+    ((_GOOD, 4, [((0, 0),)], 4.9), {"gap_label": -1}, "gap_label"),
+    ((_GOOD, 4, [((0, 0),)], 4.9), {"gap_label": 256}, "gap_label"),
+    ((_GOOD, 4, [((0, 0),)], 4.9), {"gap_label": True}, "gap_label"),
+    ((_GOOD, 4, [()], 4.9), {}, "ridge"),
+    ((_GOOD, 4, [((0.5, 0),)], 4.9), {}, "ridge"),
+    ((_GOOD, 4, [((0, 0),)], 0.0), {}, "width_px"),
+    ((_GOOD, 0, [((0, 0),)], 4.9), {}, "supersample"),
+    ((np.zeros((4, 4), float), 4, [], 4.9), {}, "integer"),
+    ((_GOOD, 4, [((0, 0),)], 4.9), {"smooth_px": 0.0}, "smooth_px"),
+])
+def test_cut_bad_arguments_refused(args, kw, match):
+    with pytest.raises(ColorError, match=match):
+        cut_lines(*args, **kw)
+
+
+def test_cut_checks_every_ridge_before_cutting():
+    fine = np.full((8, 8), HOST, np.uint8)
+    with pytest.raises(ColorError, match="ridge"):
+        cut_lines(fine, 4, [((0, 0),), ()], 4.9)

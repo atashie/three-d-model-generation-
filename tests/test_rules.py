@@ -106,3 +106,22 @@ def test_drawn_line_width_is_wider_than_the_cleanup_opening():
     assert width.unit == opening.unit == "mm"
     assert width.default > opening.default
     assert width.scales_with_model is False
+
+
+def test_gap_width_rule_is_the_printed_width_calibrated_by_one_print():
+    # docs/plans/2026-11-23-gap-lines.md, Task 1: the groove width under thin_lines gap,
+    # 0.41 mm, the width of the roadie-thanksgiving print (one print on our A1, face up).
+    rule = RULES["color.lines.gap_width"]
+    assert (rule.unit, rule.default, rule.kind) == ("mm", 0.41, "empirical")
+    assert rule.scales_with_model is False
+    assert rule.applies_to == {"color": ["C2"]}
+    assert rule.best_validation == "calibrated" and rule.best_provenance == "primary"
+    assert rule.calibration is not None
+    calibrated = [e for e in rule.evidence if e.validation == "calibrated"]
+    assert [e.ref for e in calibrated] == [
+        "research/verification/2026-11-22-thin-line-print/README.md"]
+    assert all(e.provenance == "primary" for e in calibrated)
+    # The owner's choice of the default is a preference, not a print result.
+    assert [(e.ref, e.provenance, e.validation) for e in rule.evidence
+            if e not in calibrated] == [
+        ("docs/plans/2026-11-22-gap-lines-design.md", "unverified", "untested")]

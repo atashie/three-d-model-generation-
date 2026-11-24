@@ -145,6 +145,27 @@
       claim: "Our own software measurement (no print) on roadie-thanksgiving at 60 mm: lines drawn at 0.41 mm on the smoothed fine map (supersample 4) have a median width of 0.409 mm (p1 0.359 mm), so the drawn width matches the target. Drawn on the pixel map before smoothing, the median after smoothing is 0.359 mm."
   notes: "In mm, not pixels, because it is a printed width. It must exceed flat.sliver.opening_width (0.4 mm); tdmg.color_config refuses a line_width_mm at or below it. The lines are drawn after cleanup, so cleanup's 0.4 mm opening does not erase them (drawn before cleanup, it erased 737 of 768 px of a 0.41 mm line). One image at 60 mm only. Whether a 0.41 mm line (about one 0.42 mm bead) prints cleanly is untested."
 
+- id: color.lines.gap_width
+  kind: empirical
+  summary: "Default width of the groove that `thin_lines: gap` cuts along a thin line that lies inside one other color: every fine pixel within half this width of the line's smoothed centre line holds no plastic in the colored skin, with the base below. The config key gap_width_mm overrides it."
+  unit: mm
+  default: 0.41
+  scales_with_model: false
+  applies_to: {color: [C2]}
+  evidence:
+    - ref: research/verification/2026-11-22-thin-line-print/README.md
+      locator: "did not print, but instead a gap was left"
+      provenance: primary
+      validation: calibrated
+      claim: "One print on our A1 with the AMS lite (2026-11-22, face up, sliced in Bambu Studio by the owner): roadie-thanksgiving with thin_lines widen at 0.41 mm, so the turkey's lines were 0.41 mm strips of the base color in the 0.6 mm skin. They did not print as lines; they came out as open, dark grooves, which the owner judged as good a border as the line, or better."
+    - ref: docs/plans/2026-11-22-gap-lines-design.md
+      locator: "Set width, default 0.41 (Recommended)"
+      provenance: unverified
+      validation: untested
+      claim: "The owner's choice (2026-11-22) of one width for every groove, default 0.41 mm, the printed value. A choice, not a measurement."
+  calibration: {test: "the roadie-thanksgiving print (research/verification/2026-11-22-thin-line-print/README.md); the slicer was Bambu Studio, its version and profile not recorded; the filaments' brand not recorded", bound_to: [printer, nozzle, material, slicer_build, profile_hash]}
+  notes: "In mm, not pixels, because it is a printed width. One print only: face up, at 0.41 mm, sliced in Bambu Studio (not the pinned OrcaSlicer), with the strips printed as widen strips, not cut as grooves. Narrower widths, wider widths and face down are untested, and so is how deep the printed groove was (the owner saw a dark gap, not the red base). The groove holds no plastic, so it is not compared with flat.sliver.opening_width: cleanup's thinnest-printable-strip floor does not apply to it. The width also sets which lines are found: tdmg.color_lines.find_lines runs at gap_width_mm, as under widen at line_width_mm, so a width far from the drawn lines' finds none (the plan then says so). The calibration cannot be matched on slicer_build, profile_hash or filament brand: the print's Bambu Studio version and profile and the filaments' brand were not recorded, so a later print can be compared with it on printer, nozzle and filament color only."
+
 - id: color.lines.host_share
   kind: hypothesis
   summary: "Under `thin_lines: widen`, a thin candidate piece counts as a line inside one color only if at least this share of the 2 px ring around it, counting no pixel of its own color, is one other color (the host)."

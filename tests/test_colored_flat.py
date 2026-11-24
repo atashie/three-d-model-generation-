@@ -945,6 +945,18 @@ def test_a_widen_plan_with_an_edited_ridge_is_refused(lined, tmp_path):
     assert not (tmp_path / "out").exists()
 
 
+def test_a_gap_plan_is_refused_until_its_build_exists(tmp_path):
+    # docs/plans/2026-11-23-gap-lines.md: Task 2 writes thin_lines gap plans; the 3D build
+    # of their grooves is Task 3. Until then a gap plan is refused with a clear message,
+    # never built as a remove plan, and nothing is written.
+    sel = write_sel(tmp_path / "sel", lined_disc())
+    rec = _config_plan(sel, tmp_path / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
+    assert rec["lines"]["mode"] == "gap"
+    with pytest.raises(ColoredFlatError, match="thin_lines gap"):
+        make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
+    assert not (tmp_path / "out").exists()
+
+
 # --- widen lines, Task 5b: the centre lines F3.line_coverage measures ---------------------
 
 

@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 import tdmg.flat
 from tdmg import __version__
 from tdmg.cli import app
+from tdmg.colors import lines_legend, lines_notice
 from tdmg.rules import load_rules
 from tdmg.selection import SelectionError
 
@@ -432,6 +433,53 @@ def test_colors_prints_the_lines_row_under_widen_only(tmp_path):
     r = _colors(sel, tmp_path / "remove")
     assert r.exit_code == 0, r.output
     assert "lines:" not in r.stdout
+    assert "gap (no plastic)" not in r.stdout
+
+
+def test_colors_prints_the_gap_row_under_gap(tmp_path):
+    # docs/plans/2026-11-23-gap-lines.md, Task 2: the same legend row as the preview's.
+    sel = _selection(tmp_path)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(b"thin_lines: gap\n")
+    r = _colors(sel, tmp_path / "gap", "--config", str(cfg))
+    assert r.exit_code == 0, r.output
+    rec = json.loads((tmp_path / "gap" / "colors.json").read_bytes())
+    assert rec["lines"]["mode"] == "gap"
+    assert lines_legend(rec["lines"]) in r.stdout
+    assert "gap (no plastic), " in r.stdout
+    assert not any(line.startswith("lines:") for line in r.stdout.splitlines())
+    # roadie_like has no thin line inside one color, so the plan also warns of that.
+    assert ("no thin line was found" in r.stdout) == (rec["lines"]["items"] == [])
+
+
+@pytest.mark.parametrize("text, key, used", [
+    (b"gap_width_mm: 0.3\n", "gap_width_mm", False),
+    (b"thin_lines: widen\ngap_width_mm: 0.3\n", "gap_width_mm", False),
+    (b"thin_lines: gap\nline_width_mm: 0.5\n", "line_width_mm", False),
+    (b"thin_lines: gap\ngap_width_mm: 0.3\n", "gap_width_mm", True),
+])
+def test_colors_says_when_a_width_is_unused(tmp_path, text, key, used):
+    # Quality review of gap Tasks 1-2, M6: a width its mode does not use is named; the
+    # record is unchanged (the key is left out of it).
+    sel = _selection(tmp_path)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(text)
+    r = _colors(sel, tmp_path / "out", "--config", str(cfg))
+    assert r.exit_code == 0, r.output
+    assert (f"note: {key} is set but unused" in r.stdout) is not used
+    rec = json.loads((tmp_path / "out" / "colors.json").read_bytes())
+    assert (key in rec["settings"]["settings"]) is used
+
+
+def test_colors_prints_the_gap_notice_when_no_line_is_found(tmp_path):
+    sel = _selection(tmp_path)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(b"thin_lines: gap\ngap_width_mm: 0.01\n")
+    r = _colors(sel, tmp_path / "gap", "--config", str(cfg))
+    assert r.exit_code == 0, r.output
+    rec = json.loads((tmp_path / "gap" / "colors.json").read_bytes())
+    assert rec["lines"]["items"] == []
+    assert lines_notice(rec["lines"]) in r.stdout
 
 
 def test_colors_numeric_base(tmp_path):
@@ -521,8 +569,10 @@ def test_colors_help(tmp_path):
     assert ("outline_color, merge (by extraction index), outline_width_mm (the kept "
             "outline's width; default the rule color.outline.keep_width), thin_lines "
             "(remove, the default, or widen: draw thin lines inside one color at "
-            "line_width_mm) and line_width_mm (default the rule color.lines.width) are set "
-            "in this file only") in text
+            "line_width_mm, or gap: cut them as empty grooves gap_width_mm wide), "
+            "line_width_mm (default the rule color.lines.width) and gap_width_mm (default "
+            "the rule color.lines.gap_width) are set in this file only") in text
+    assert "outline_width_mm, thin_lines, line_width_mm and gap_width_mm;" in text
     assert "Usage: tdmg colors [OPTIONS] {SELECTION_DIR}" in text
     assert "1 files written, but the plan is not ready" in text
 

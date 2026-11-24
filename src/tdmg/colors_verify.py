@@ -33,7 +33,7 @@ from tdmg.color import (
 )
 from tdmg.color_config import (
     FURRY_RULE,
-    KEYS,
+    LINE_KEYS,
     SMOOTH_RULE,
     ColorConfig,
     ColorConfigError,
@@ -42,11 +42,13 @@ from tdmg.color_config import (
     check_extraction_indices,
     check_line_width_setting,
     check_outline_width_setting,
+    cuts_gaps,
+    finds_lines,
     palette_cap,
     record_setting_keys,
     widens,
 )
-from tdmg.color_lines import LINES_METHOD
+from tdmg.color_lines import GAPS_METHOD, LINES_METHOD
 from tdmg.color_outline import (
     KEEP_RATIO_RULE,
     OUTLINE_METHOD,
@@ -62,6 +64,8 @@ from tdmg.color_plan import FATES
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     ENVIRONMENT_KEYS,
+    GAP_MODE,
+    GAPS_CUT_AFTER,
     LABELS_OUTSIDE,
     LINES_DRAWN_AFTER,
     LINES_NOTE,
@@ -76,6 +80,7 @@ from tdmg.colors import (
     build_colors,
     check_width_mm,
     colors_id,
+    gap_notes,
     json_plain,
     mask_mm_per_px,
     shade_pair_records,
@@ -88,7 +93,6 @@ from tdmg.smoothing import LABELS_METHOD, SmoothingError, check_supersample, sig
 # --- verify_colors: reading a colors folder back (design step 2, geometry) ---------------
 
 EDGE_RULES = {"smooth": SMOOTH_RULE, "furry": FURRY_RULE, "exact": None}
-SETTING_KEYS = KEYS
 SOURCES = get_args(Source)
 # The only methods this code implements. A record naming another version (older or newer)
 # is refused: the rebuild below, and design step 2's fine map, would silently use these.
@@ -98,21 +102,30 @@ SUPPORTED_METHODS = {"colors": COLORS_ALGORITHM_VERSION, "quantize": METHOD,
 # Under thin_lines widen, the line step's method too (docs/plans/2026-11-19-widen-lines.md,
 # Task 5); a remove plan has no methods.lines.
 WIDEN_METHODS = {**SUPPORTED_METHODS, "lines": LINES_METHOD}
+# Under thin_lines gap, methods.lines is the gap method (docs/plans/2026-11-23-gap-lines.md,
+# Task 2), so a gap record never passes as a widen one, nor the reverse.
+GAP_METHODS = {**SUPPORTED_METHODS, "lines": GAPS_METHOD}
 LINE_RULES = LINES_RULES
 LINES_KEYS = {"method", "width_mm", "width_px", "rules", "drawn_after", "notes", "items"}
 LINE_ITEM_KEYS = {"color", "color_hex", "host", "host_hex", "color_final", "host_final",
                   "area_px", "width_px", "length_px", "drawn", "reason", "ridge"}
+# A gap block: mode in addition, cut_after for drawn_after; its items have cut for drawn.
+GAP_LINES_KEYS = (LINES_KEYS - {"drawn_after"}) | {"mode", "cut_after"}
+GAP_ITEM_KEYS = (LINE_ITEM_KEYS - {"drawn"}) | {"cut"}
 
 
 def supported_methods(settings) -> dict:
     """The methods a record must name: SUPPORTED_METHODS, plus methods.lines under
-    thin_lines widen (WIDEN_METHODS)."""
-    return WIDEN_METHODS if widens(settings) else SUPPORTED_METHODS
+    thin_lines widen (WIDEN_METHODS) or gap (GAP_METHODS)."""
+    if widens(settings):
+        return WIDEN_METHODS
+    return GAP_METHODS if cuts_gaps(settings) else SUPPORTED_METHODS
 
 
 def record_schema(settings) -> str:
-    """The schema a record must have: tdmg.colors/5 under thin_lines widen, else /4."""
-    return WIDEN_RECORD_SCHEMA if widens(settings) else REMOVE_RECORD_SCHEMA
+    """The schema a record must have: tdmg.colors/5 under thin_lines widen or gap, else
+    /4."""
+    return WIDEN_RECORD_SCHEMA if finds_lines(settings) else REMOVE_RECORD_SCHEMA
 
 
 @dataclass(frozen=True, eq=False)
@@ -122,8 +135,8 @@ class VerifiedColors:
     record: colors.json as parsed. labels: (H, W) int32, the palette index per pixel and
     OUTSIDE (-1) outside the mask, as smooth_labels takes it. palette: the record's palette
     entries. settings: the resolved settings as recorded (record_setting_keys: every key of
-    tdmg.color_config.KEYS, without thin_lines and line_width_mm unless thin_lines is
-    widen; absent, thin_lines means remove).
+    tdmg.color_config.KEYS but the line keys, with thin_lines and line_width_mm under
+    widen and thin_lines and gap_width_mm under gap; absent, thin_lines means remove).
     base_index: the base color's index. sigma_px and supersample: what smooth_labels needs
     to recompute the fine map. width_mm and mm_per_px: the scale the cleanup used.
     """
@@ -153,7 +166,7 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     1. colors.json is UTF-8 JSON with schema tdmg.colors/4 or /5 (RECORD_SCHEMAS) and an
        identity block; colors_id is colors_id(identity). The plan is ready: ready is true
        (a plan written with ready false is refused with its reason). The schema is /5
-       exactly when the identity's settings have thin_lines widen (record_schema).
+       exactly when the identity's settings have thin_lines widen or gap (record_schema).
     2. The identity's values have valid types: settings as ColorConfig takes them (colors
        an int, extract an int 2..MAX_EXTRACT, edges a preset, base auto or a non-bool int,
        outlines drop or keep, outline_color auto, none or a list, merge a list of valid
@@ -163,10 +176,13 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
        (color.outline.keep_area_width_ratio) when the family is not empty; each a finite
        number, and the sigma finite and >= 0. settings.outline_width_mm, and
        settings.line_width_mm when present, are wider than the identity's opening width
-       (flat.sliver.opening_width). The settings hold thin_lines and line_width_mm exactly
-       when thin_lines is widen (record_setting_keys), and the record's sources the same
-       keys. Under widen the methods include methods.lines and the rules
-       color.lines.host_share and color.lines.min_elongation; under remove neither.
+       (flat.sliver.opening_width); settings.gap_width_mm, when present, is a finite number
+       above 0 (ColorConfig), and not compared with the opening. The settings hold
+       thin_lines and line_width_mm exactly when thin_lines is widen, thin_lines and
+       gap_width_mm exactly when it is gap (record_setting_keys), and the record's sources
+       the same keys. Under widen the methods include methods.lines (LINES_METHOD), under
+       gap methods.lines GAPS_METHOD, and under both the six line rules; under remove
+       neither.
        As when resolving: extract >= colors, and check_extraction_indices against
        extraction.n_extracted (an int 1..extract), outline.family (sorted, distinct indices
        below it) and outline.core.
@@ -232,17 +248,23 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     The printer (checked first, with 2) is the profile the identity names, a known profile
     id; its nozzle must be the identity's, and settings.colors at most its palette cap.
     Settings must not be null, and the identity's methods must be SUPPORTED_METHODS (with
-    methods.lines under widen: supported_methods).
-    The lines block (thin_lines widen; _check_lines) is present exactly under widen. Its
-    form is checked (keys, the method, width_mm = settings.line_width_mm, width_px =
-    width_mm / mm_per_px exactly, the rules exactly host_share and min_elongation, the
-    identity's, each item's types: extraction indices, their hexes, final indices that
-    follow the extraction's fates and merges, drawn only when both are set and differ (a
-    line that has them but paints no pixel is not drawn: tdmg.colors.lines_block, which
-    the rebuild repeats), a reason exactly when not drawn, and a ridge of sorted
-    distinct integer [row, col] half pixels inside the image, 0 to 2 x height - 1 and 0
-    to 2 x width - 1). Then the rebuild (9) must give the same block, compared as JSON
-    exactly (ridge included).
+    methods.lines under widen or gap: supported_methods).
+    The lines block (_check_lines) is present exactly under thin_lines widen or gap
+    (finds_lines). Under widen its form is checked (keys, the method, width_mm =
+    settings.line_width_mm, width_px = width_mm / mm_per_px exactly, the rules exactly
+    the six line rules, the identity's, each item's types: extraction indices, their
+    hexes, final indices that follow the extraction's fates and merges, drawn only when
+    both are set and differ (a line that has them but paints no pixel is not drawn:
+    tdmg.colors.lines_block, which the rebuild repeats), a reason exactly when not
+    drawn, and a ridge of sorted distinct integer [row, col] half pixels inside the
+    image, 0 to 2 x height - 1 and 0 to 2 x width - 1). Then the rebuild (9) must give
+    the same block, compared as JSON exactly (ridge included).
+    Under gap the block is checked the same way (_check_lines), with: mode "gap" (a widen
+    block has no mode key, so neither passes as the other), method GAPS_METHOD, width_mm
+    = settings.gap_width_mm, cut_after and notes this version's, and cut in place of
+    drawn: cut only when host_final is set (color_final may be null: a color used only by
+    the lines leaves the palette), a reason exactly when not cut; the rebuild then repeats
+    which lines cut a pixel.
 
     What it cannot check: the UNRENDERED_FIELDS are as the record says, and regions.png is
     only hashed, not redrawn. The rebuild proves that the plan follows from the recorded
@@ -267,7 +289,7 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     if isinstance(record["identity"].get("settings"), dict) and record["schema"] != want_schema:
         raise ColorsError(f"{path} is a {record['schema']} record, but its settings make it "
                           f"a {want_schema} one (tdmg.colors/5 exactly under thin_lines "
-                          "widen)")
+                          "widen or gap)")
     try:
         return _verify(colors_dir, record, selection_dir, check_preview,
                        load_rules() if rules is None else rules)
@@ -303,14 +325,24 @@ def _identity_values(ident: dict, family, printer: PrinterProfile
         raise ColorsError("identity.settings must be a mapping of the resolved settings")
     keys = record_setting_keys(settings)
     if set(settings) != set(keys):
+        # The line keys' rule is added only when they are what differs.
+        lines_differ = set(settings) & set(LINE_KEYS) != set(keys) & set(LINE_KEYS)
         raise ColorsError(f"identity.settings must hold exactly {', '.join(keys)}"
-                          + ("" if keys == SETTING_KEYS else
-                             " (thin_lines and line_width_mm only under thin_lines widen)"))
+                          + (" (thin_lines and line_width_mm only under thin_lines widen, "
+                             "thin_lines and gap_width_mm only under thin_lines gap)"
+                             if lines_differ else ""))
     nulls = [key for key, value in settings.items() if value is None]
     if nulls:
         raise ColorsError(f"identity.settings.{nulls[0]} is null; a resolved setting always "
                           "has a value")
     lines_method = ident["methods"].get("lines") if isinstance(ident["methods"], dict) else None
+    # A method of the other line mode: the record mixes the modes up (not an older version).
+    other = {LINES_METHOD: "widen", GAPS_METHOD: "gap"}.get(lines_method)
+    mode = "widen" if widens(settings) else "gap" if cuts_gaps(settings) else None
+    if mode is not None and other is not None and other != mode:
+        raise ColorsError(f"identity.methods.lines is {lines_method}, the method of "
+                          f"thin_lines {other}, but its settings have thin_lines {mode}; "
+                          "a plan of one mode is never read as the other")
     if widens(settings) and isinstance(lines_method, str) and lines_method != LINES_METHOD:
         # An earlier widen plan (inside-one-color-lines/1 joined and recorded its lines
         # differently) is not rebuilt as another one: it must be made again.
@@ -338,7 +370,7 @@ def _identity_values(ident: dict, family, printer: PrinterProfile
             | ({edge_rule} if edge_rule else set())
             | ({THIN_SHARE_RULE} if settings["outline_color"] == "auto" else set())
             | ({KEEP_RATIO_RULE} if family else set())
-            | (set(LINE_RULES) if widens(settings) else set()))
+            | (set(LINE_RULES) if finds_lines(settings) else set()))
     if not isinstance(rules, dict) or set(rules) != want:
         raise ColorsError(f"identity.rules must hold exactly {', '.join(sorted(want))}")
     for rule_id, value in rules.items():
@@ -487,24 +519,31 @@ def _lines_inconsistent(what: str) -> ColorsError:
 
 
 def _check_lines(record: dict, settings: dict, rules: dict, mm_per_px: float) -> None:
-    """The lines block (verify_colors' docstring): present exactly under widen, with its
-    form, its values against the settings, rules and extraction, and its items' types. The
-    rebuild then compares it whole."""
-    widen = widens(settings)
-    if ("lines" in record) != widen:
+    """The lines block (verify_colors' docstring): present exactly under widen or gap,
+    with its form, its values against the settings, rules and extraction, and its items'
+    types. The rebuild then compares it whole."""
+    found = finds_lines(settings)
+    if ("lines" in record) != found:
         raise ColorsError("colors.json is inconsistent: a lines block must be there exactly "
-                          "under thin_lines widen")
-    if not widen:
+                          "under thin_lines widen or gap")
+    if not found:
         return
+    gap = cuts_gaps(settings)
+    keys, item_keys = (GAP_LINES_KEYS, GAP_ITEM_KEYS) if gap else (LINES_KEYS, LINE_ITEM_KEYS)
+    method, width_key = (GAPS_METHOD, "gap_width_mm") if gap else (LINES_METHOD,
+                                                                    "line_width_mm")
+    flag = "cut" if gap else "drawn"
     block = record["lines"]
-    if not isinstance(block, dict) or set(block) != LINES_KEYS:
-        raise _lines_inconsistent(f"must hold exactly {', '.join(sorted(LINES_KEYS))}")
-    if block["method"] != LINES_METHOD:     # methods.lines is checked with the identity
-        raise _lines_inconsistent(f"method must be {LINES_METHOD}")
+    if not isinstance(block, dict) or set(block) != keys:
+        raise _lines_inconsistent(f"must hold exactly {', '.join(sorted(keys))}")
+    if gap and block["mode"] != GAP_MODE:
+        raise _lines_inconsistent(f"mode must be {GAP_MODE} under thin_lines gap")
+    if block["method"] != method:     # methods.lines is checked with the identity
+        raise _lines_inconsistent(f"method must be {method}")
     width_mm = block["width_mm"]
-    if (not _finite(width_mm) or type(width_mm) is not type(settings["line_width_mm"])
-            or width_mm != settings["line_width_mm"]):
-        raise _lines_inconsistent("width_mm must be settings.line_width_mm")
+    if (not _finite(width_mm) or type(width_mm) is not type(settings[width_key])
+            or width_mm != settings[width_key]):
+        raise _lines_inconsistent(f"width_mm must be settings.{width_key}")
     if type(block["width_px"]) is not float or block["width_px"] != width_mm / mm_per_px:
         raise _lines_inconsistent("width_px must be width_mm / mm_per_px")
     lr = block["rules"]
@@ -513,7 +552,11 @@ def _check_lines(record: dict, settings: dict, rules: dict, mm_per_px: float) ->
             or any(lr[r] != rules[r] for r in LINE_RULES)):
         raise _lines_inconsistent(f"rules must give exactly the identity's "
                                   f"{', '.join(LINE_RULES)}")
-    if block["drawn_after"] != LINES_DRAWN_AFTER or block["notes"] != [LINES_NOTE]:
+    if gap and (block["cut_after"] != GAPS_CUT_AFTER
+                or block["notes"] != gap_notes(block["items"])):
+        raise _lines_inconsistent("cut_after and notes are not this version's")
+    if not gap and (block["drawn_after"] != LINES_DRAWN_AFTER
+                    or block["notes"] != [LINES_NOTE]):
         raise _lines_inconsistent("drawn_after and notes are not this version's")
     items = block["items"]
     if not isinstance(items, list):
@@ -524,9 +567,9 @@ def _check_lines(record: dict, settings: dict, rules: dict, mm_per_px: float) ->
     rows, cols = 2 * record["input"]["height_px"], 2 * record["input"]["width_px"]
     for n, it in enumerate(items):
         where = f"items[{n}]"
-        if not isinstance(it, dict) or set(it) != LINE_ITEM_KEYS:
+        if not isinstance(it, dict) or set(it) != item_keys:
             raise _lines_inconsistent(f"{where} must hold exactly "
-                                      f"{', '.join(sorted(LINE_ITEM_KEYS))}")
+                                      f"{', '.join(sorted(item_keys))}")
         c, h = it["color"], it["host"]
         if not (_index(c, n_ext) and _index(h, n_ext)) or c == h:
             raise _lines_inconsistent(f"{where}: color and host must be two extraction "
@@ -548,19 +591,22 @@ def _check_lines(record: dict, settings: dict, rules: dict, mm_per_px: float) ->
         if reason is not None and not (isinstance(reason, str) and reason):
             raise _lines_inconsistent(f"{where}: reason must be null or a non-empty string")
         cf, hf = it["color_final"], it["host_final"]
-        drawn = it["drawn"]
+        drawn = it[flag]
         if type(drawn) is not bool:
-            raise _lines_inconsistent(f"{where}: drawn must be true or false")
-        # Drawn needs both final colors, and different ones; a line that has them may
-        # still not be drawn when it paints no pixel (tdmg.colors.lines_block), which the
-        # rebuild compares.
-        if drawn and not (cf is not None and hf is not None and cf != hf):
+            raise _lines_inconsistent(f"{where}: {flag} must be true or false")
+        # Drawn needs both final colors, and different ones; cut needs the host's only
+        # (gap_block). A line that has them may still not be drawn or cut when it changes
+        # no pixel (tdmg.colors.lines_block, gap_block), which the rebuild compares.
+        if gap and drawn and hf is None:
+            raise _lines_inconsistent(f"{where}: cut can be true only when host_final is "
+                                      "set")
+        if not gap and drawn and not (cf is not None and hf is not None and cf != hf):
             raise _lines_inconsistent(f"{where}: drawn can be true only when color_final "
                                       "and host_final are set and differ")
         if drawn and it["reason"] is not None:
-            raise _lines_inconsistent(f"{where}: a drawn line has no reason")
+            raise _lines_inconsistent(f"{where}: a {flag} line has no reason")
         if not drawn and it["reason"] is None:
-            raise _lines_inconsistent(f"{where}: a line not drawn needs a reason")
+            raise _lines_inconsistent(f"{where}: a line not {flag} needs a reason")
         if (type(it["area_px"]) is not int or it["area_px"] < 1
                 or not all(_finite(it[x]) and it[x] > 0 for x in ("width_px", "length_px"))):
             raise _lines_inconsistent(f"{where}: area_px must be an int of at least 1, and "

@@ -33,15 +33,25 @@ The keys (Task 7b added extract, outlines, outline_color and merge):
   a finite number wider than the cleanup's opening (flat.sliver.opening_width), since
   cleanup removes strips at or below it (default: the rule color.outline.keep_width,
   source "rule"). It is part of the plan's identity under drop too, where it is unused.
-- thin_lines (docs/plans/2026-11-19-widen-lines.md): remove or widen (default remove).
-  remove is the behaviour from before the key existed: cleanup removes thin drawn lines.
-  widen draws the thin lines that lie inside one other color at line_width_mm.
+- thin_lines (docs/plans/2026-11-19-widen-lines.md, docs/plans/2026-11-23-gap-lines.md):
+  remove, widen or gap (default remove). remove is the behaviour from before the key
+  existed: cleanup removes thin drawn lines. widen draws the thin lines that lie inside
+  one other color at line_width_mm. gap finds the same lines and cuts each out of the
+  colored skin as an empty, skin-deep groove gap_width_mm wide.
 - line_width_mm: the width at which widen draws those lines, in mm, a finite number wider
   than flat.sliver.opening_width (default: the rule color.lines.width, source "rule"). The
-  comparison with the opening is made under widen only: under remove the width is unused
-  (Codex review 2026-11-19, finding 6). Under remove both keys are left out of the record
-  and the identity (recorded_settings), so a remove plan is byte-identical to one made
-  before they existed.
+  comparison with the opening is made under widen only: under remove and gap the width is
+  unused (Codex review 2026-11-19, finding 6).
+- gap_width_mm: the width of the groove gap cuts, in mm, a finite number above 0 (default:
+  the rule color.lines.gap_width, source "rule"). It is not compared with the opening: a
+  groove holds no plastic, so cleanup's thinnest-printable-strip floor does not apply to
+  it. Under remove and widen it is unused.
+  Each record holds only the line keys its mode uses (recorded_settings,
+  record_setting_keys): remove none (so a remove plan is byte-identical to one made before
+  the keys existed), widen thin_lines and line_width_mm (as before gap existed), gap
+  thin_lines and gap_width_mm. A line key given in a mode that does not use it is checked
+  in its form, as every key is, and then left out of the record, as line_width_mm is
+  under remove.
 Extraction indices are the order quantize gives (largest area first), which the preview
 shows. The checks that need the extracted palette (an index below the number of colors the
 image gave, no merge from the outline family) are in check_extraction_indices; it runs
@@ -75,13 +85,17 @@ DEFAULTS = {"edges": "smooth", "base": "auto", "outlines": "drop", "outline_colo
 PROFILE_DEFAULT = "colors"                         # defaults to the profile's palette cap
 EXTRACT_RULE = "color.extract.default_count"
 LINE_WIDTH_RULE = "color.lines.width"
+GAP_WIDTH_RULE = "color.lines.gap_width"
 # Keys that default to a rule's value, and the unit each rule must be in.
 RULE_DEFAULTS = {"extract": EXTRACT_RULE, "outline_width_mm": KEEP_WIDTH_RULE,
-                 "line_width_mm": LINE_WIDTH_RULE}
-RULE_DEFAULT_UNITS = {"extract": "count", "outline_width_mm": "mm", "line_width_mm": "mm"}
-# The keys recorded_settings leaves out of a record unless thin_lines is widen; a record
-# may lack them (absent means remove).
-LINE_KEYS = ("thin_lines", "line_width_mm")
+                 "line_width_mm": LINE_WIDTH_RULE, "gap_width_mm": GAP_WIDTH_RULE}
+RULE_DEFAULT_UNITS = {"extract": "count", "outline_width_mm": "mm", "line_width_mm": "mm",
+                      "gap_width_mm": "mm"}
+# The keys recorded_settings leaves out of a remove record; a record may lack them (absent
+# means remove). MODE_LINE_KEYS: the ones each mode's record holds.
+LINE_KEYS = ("thin_lines", "line_width_mm", "gap_width_mm")
+MODE_LINE_KEYS = {"remove": (), "widen": ("thin_lines", "line_width_mm"),
+                  "gap": ("thin_lines", "gap_width_mm")}
 SMOOTH_RULE = "flat.smooth.sigma_px"
 FURRY_RULE = "color.edges.furry_sigma_px"
 
@@ -89,7 +103,7 @@ Edges = Literal["smooth", "furry", "exact"]
 Index = Annotated[StrictInt, Field(ge=0)]
 Base = Literal["auto"] | Index
 Outlines = Literal["drop", "keep"]
-ThinLines = Literal["remove", "widen"]
+ThinLines = Literal["remove", "widen", "gap"]
 OutlineColor = Literal["auto", "none"] | Annotated[list[Index], Field(min_length=1)]
 MergePair = Annotated[list[Index], Field(min_length=2, max_length=2)]
 # Strict: an int or a float, not a bool or a string; finite and above 0 here, and wider
@@ -97,6 +111,8 @@ MergePair = Annotated[list[Index], Field(min_length=2, max_length=2)]
 # need the rules). The type of outline_width_mm and line_width_mm.
 OutlineWidth = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0)]
 LineWidth = OutlineWidth
+# gap_width_mm: finite and above 0, and nothing more (a groove holds no plastic).
+GapWidth = OutlineWidth
 Source = Literal["flag", "config", "profile", "rule", "default"]
 
 
@@ -117,6 +133,7 @@ class ColorConfig(BaseModel):
     outline_width_mm: OutlineWidth | None = None
     thin_lines: ThinLines | None = None
     line_width_mm: LineWidth | None = None
+    gap_width_mm: GapWidth | None = None
 
     @field_validator("colors")
     @classmethod
@@ -152,8 +169,11 @@ class ColorConfig(BaseModel):
 
 KEYS = tuple(ColorConfig.model_fields)
 # A record of a remove plan (thin_lines absent, which means remove) holds every setting but
-# LINE_KEYS (recorded_settings, record_setting_keys); a widen record holds every setting.
+# LINE_KEYS (recorded_settings, record_setting_keys); a widen or gap record holds those and
+# its mode's line keys (MODE_LINE_KEYS), in KEYS order.
 REMOVE_SETTING_KEYS = tuple(k for k in KEYS if k not in LINE_KEYS)
+MODE_SETTING_KEYS = {mode: tuple(k for k in KEYS if k not in LINE_KEYS or k in keys)
+                     for mode, keys in MODE_LINE_KEYS.items()}
 # Every key needs exactly one default, so a key added to ColorConfig without one fails at
 # import.
 _DEFAULTED = [*DEFAULTS, PROFILE_DEFAULT, *RULE_DEFAULTS]
@@ -232,8 +252,11 @@ def _validate(data: dict, cap: int, where: str) -> ColorConfig:
                        f"each 0 or more (got {given!r})")
             elif key in ("outline_width_mm", "line_width_mm"):
                 msg = f"{key} must be a finite number of mm above 0 (got {given!r})"
+            elif key == "gap_width_mm":
+                msg = (f"{key} must be a finite number of mm above 0 (default: the rule "
+                       f"{GAP_WIDTH_RULE}) (got {given!r})")
             elif key == "thin_lines":
-                msg = f"thin_lines must be remove or widen (got {given!r})"
+                msg = f"thin_lines must be remove, widen or gap (got {given!r})"
             else:
                 msg = f"{key}: {err['msg']} (got {err['input']!r})"
             problems.setdefault(key, msg)
@@ -351,8 +374,10 @@ def resolve_color_config(flags: dict, config_path: str | Path | None, rules: dic
                              settings["extract"])
     edge_sigma_px(settings["edges"], rules)
     check_outline_width_setting(settings["outline_width_mm"], rules)
-    if widens(settings):             # unused under remove, so not compared there
+    if widens(settings):             # unused under remove and gap, so not compared there
         check_line_width_setting(settings["line_width_mm"], rules)
+    # gap_width_mm has no further check: its form (finite, above 0) is ColorConfig's, and a
+    # groove is not compared with the opening.
     return ResolvedColorConfig(settings=settings, sources=sources, config_sha256=sha)
 
 
@@ -395,30 +420,48 @@ def _opening_mm(key: str, rules: dict) -> float:
     return float(opening)
 
 
+def thin_lines_mode(settings) -> str:
+    """The thin_lines mode of settings (a mapping: resolved settings, or a record's):
+    widen or gap when it says so exactly; absent, or anything else, means remove."""
+    mode = settings.get("thin_lines") if isinstance(settings, Mapping) else None
+    return mode if mode in ("widen", "gap") else "remove"
+
+
 def widens(settings) -> bool:
     """True when settings (a mapping: resolved settings, or a record's) has thin_lines
-    widen. Absent, or anything else, means remove. The one test of the setting."""
-    return isinstance(settings, Mapping) and settings.get("thin_lines") == "widen"
+    widen (draw the lines). Absent, or anything else, means not. The one test of widen."""
+    return thin_lines_mode(settings) == "widen"
+
+
+def cuts_gaps(settings) -> bool:
+    """True when settings (a mapping) has thin_lines gap (cut the lines as grooves). The
+    one test of gap."""
+    return thin_lines_mode(settings) == "gap"
+
+
+def finds_lines(settings) -> bool:
+    """True when settings (a mapping) finds the thin lines: thin_lines widen or gap."""
+    return thin_lines_mode(settings) != "remove"
 
 
 def record_setting_keys(settings) -> tuple[str, ...]:
-    """The setting keys a record holds: every key (KEYS) when the settings widen (widens),
-    else every key but thin_lines and line_width_mm (REMOVE_SETTING_KEYS; a record of a
-    remove plan, and every record made before the keys existed, lacks both)."""
-    return KEYS if widens(settings) else REMOVE_SETTING_KEYS
+    """The setting keys a record holds, in KEYS order (MODE_SETTING_KEYS): under widen
+    every key but gap_width_mm, under gap every key but line_width_mm, else every key but
+    the three line keys (REMOVE_SETTING_KEYS; a record of a remove plan, and every record
+    made before the keys existed, lacks them)."""
+    return MODE_SETTING_KEYS[thin_lines_mode(settings)]
 
 
 def recorded_settings(settings: Mapping, sources: Mapping) -> tuple[dict, dict]:
-    """The settings and sources as colors.json and the plan's identity store them: without
-    thin_lines and line_width_mm (LINE_KEYS) unless thin_lines is widen. Under remove, or
-    when thin_lines is absent (which means remove), a record is then the one made before
-    the keys existed, with the same colors_id and bytes (docs/plans/2026-11-19-widen-
-    lines.md, "byte-identical when off"). Returns new dicts in the given key order; the
-    inputs are not changed."""
-    if widens(settings):
-        return dict(settings), dict(sources)
-    return ({k: v for k, v in settings.items() if k not in LINE_KEYS},
-            {k: v for k, v in sources.items() if k not in LINE_KEYS})
+    """The settings and sources as colors.json and the plan's identity store them: only
+    the keys of record_setting_keys(settings). Under remove, or when thin_lines is absent
+    (which means remove), a record is then the one made before the line keys existed, with
+    the same colors_id and bytes (docs/plans/2026-11-19-widen-lines.md, "byte-identical
+    when off"); a widen record is the one made before gap_width_mm existed. Returns new
+    dicts in the given key order; the inputs are not changed."""
+    keep = set(record_setting_keys(settings))
+    return ({k: v for k, v in settings.items() if k in keep},
+            {k: v for k, v in sources.items() if k in keep})
 
 
 def _rule_default(key: str, rules: dict[str, Rule], cap: int):
@@ -509,3 +552,19 @@ def edge_sigma_px(edges: str, rules: dict[str, Rule]) -> tuple[float, str | None
         raise ColorConfigError(f"edges {edges!r} needs rule {rule_id}, which is not in the "
                                "rules registry")
     return float(rules[rule_id].default), rule_id
+
+
+# The line widths and the mode each applies under (unused_line_keys).
+WIDTH_MODES = {"line_width_mm": "widen", "gap_width_mm": "gap"}
+
+
+def unused_line_keys(given, settings) -> list[str]:
+    """Notices for the widths in given (the keys set in a config file or a job) that the
+    settings' thin_lines mode does not use: line_width_mm unless widen, gap_width_mm unless
+    gap. Such a key is accepted and left out of the record (recorded_settings); the
+    notice only tells the owner so (quality review of gap Tasks 1-2, M6). In WIDTH_MODES
+    order."""
+    mode = thin_lines_mode(settings)
+    return [f"note: {key} is set but unused: it applies only under thin_lines {want}, and "
+            f"this plan has thin_lines {mode}; it is not recorded"
+            for key, want in WIDTH_MODES.items() if key in given and mode != want]

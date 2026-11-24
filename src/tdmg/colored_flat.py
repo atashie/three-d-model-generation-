@@ -60,7 +60,7 @@ from tdmg import __version__
 from tdmg.checks import F1_CHECK_IDS, CheckResult, verdict
 from tdmg.color import ColorError
 from tdmg.color_checks import ColorCheckError, ams_checks, export_3mf_check, glue_checks
-from tdmg.color_config import ColorConfigError, palette_cap
+from tdmg.color_config import ColorConfigError, cuts_gaps, palette_cap
 from tdmg.color_geometry import ColorGeometryError, ams_bodies, color_cells, color_regions
 from tdmg.color_glue import glue_geometry
 from tdmg.color_lines import centre_line, paint_lines
@@ -539,6 +539,12 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         plan = verify_colors(colors_dir, selection_dir, check_preview=False, rules=rules)
     except (ColorsError, SelectionError) as e:
         raise ColoredFlatError(str(e)) from None
+    if cuts_gaps(plan.settings):
+        # docs/plans/2026-11-23-gap-lines.md: the 3D build of the grooves is Task 3; until
+        # it exists a gap plan is refused, never built as if its lines were removed.
+        raise ColoredFlatError(
+            "this plan has thin_lines gap, whose grooves this version cannot build yet; "
+            "make the plan with thin_lines remove or widen")
     if width is not None and width != plan.width_mm:
         raise ColoredFlatError(
             f"width_mm {width!r} differs from the plan's width_mm {plan.width_mm!r}: the "

@@ -13,9 +13,9 @@ null parameter passed as "not given", never as a resolved default:
   image is the job's source file, so the record's source name is its file name;
 - flat: make_flat(select/, width_mm, thickness_mm, smooth_px=..., printer only if set);
 - colors: make_colors with the rules and tdmg.colors.COLORS_PRINTER, as tdmg colors. The
-  five keys tdmg colors takes as flags (COLOR_FLAG_KEYS) are passed as flags; the five it
+  five keys tdmg colors takes as flags (COLOR_FLAG_KEYS) are passed as flags; the six it
   takes only from its config file (COLOR_CONFIG_KEYS: outline_color, merge,
-  outline_width_mm, thin_lines, line_width_mm) are written to a config file
+  outline_width_mm, thin_lines, line_width_mm, gap_width_mm) are written to a config file
   (colors_config: canonical YAML of the set ones only, in a temporary folder) passed as
   config_path, and no file when none is set. So colors.json equals that of
   `tdmg colors SEL --width-mm W [flags] [--config FILE]` with FILE holding colors_config's
@@ -132,6 +132,7 @@ from pydantic import ValidationError
 import tdmg.slicing
 from tdmg import confirmations, jobs, paths
 from tdmg.color_config import KEYS as COLOR_KEYS
+from tdmg.color_config import unused_line_keys
 from tdmg.color_slicing import (
     COLORSLICE_ALGORITHM,
     DEFAULT_FACE,
@@ -1166,3 +1167,18 @@ def _confirm_locked(folder: Path, subject: str, owner_said: str, day: str,
     new = copy.deepcopy(job)
     new["confirmations"].append(entry)
     return jobs.save_job(folder, new), entry
+
+
+def unused_line_notes(folder: str | Path) -> list[str]:
+    """tdmg job run's notices for the colors stage's widths that its thin_lines does not use
+    (tdmg.color_config.unused_line_keys): set in job.yaml, accepted and left out of the
+    plan's record. None for a job without a colors stage, or whose job.yaml cannot be
+    read (run_job has reported that already)."""
+    try:
+        params = load_job(Path(folder))["stages"].get("colors")
+    except (JobError, OSError):
+        return []
+    if params is None:
+        return []
+    given = {k for k, v in params.items() if v is not None}
+    return unused_line_keys(given, {"thin_lines": params.get("thin_lines")})

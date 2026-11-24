@@ -26,7 +26,7 @@ from tdmg.color import (
     printable_limits_px,
     quantize,
 )
-from tdmg.color_lines import LINES_METHOD
+from tdmg.color_lines import GAPS_METHOD, LINES_METHOD
 from tdmg.color_outline import (
     KEEP_NO_EFFECT_NOTE,
     KEEP_RATIO_RULE,
@@ -40,6 +40,9 @@ from tdmg.color_outline import (
 )
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
+    GAP_DISPLAY_RGB,
+    GAPS_NONE_FOUND,
+    GAPS_NOTE,
     LABELS_OUTSIDE,
     OUTER_OUTLINE,
     OUTPUT_FILES,
@@ -50,9 +53,11 @@ from tdmg.colors import (
     ColorsError,
     colors_id,
     colors_identity,
+    cut_recorded_lines,
     draw_recorded_lines,
     extracted_swatch_box,
     lines_legend,
+    lines_notice,
     make_colors,
     mask_mm_per_px,
     not_ready_reason,
@@ -2378,3 +2383,338 @@ def test_verify_colors_reports_settings_that_are_not_a_mapping(lined, tmp_path):
     _edit_record(d, _settings_not_a_mapping)
     with pytest.raises(ColorsError, match="identity.settings must be a mapping"):
         verify_colors(d, sel)
+
+
+# --- gap lines, Task 2: the plan, its record, its preview and verify ----------------------
+# docs/plans/2026-11-23-gap-lines.md. A gap plan finds the lines as widen does (the same
+# find_lines), keeps the remove plan's cleaned map (labels.png) and records each line with
+# cut true or false; the preview cuts the grooves on the fine map.
+
+GAP_ITEM_KEYS = {"color", "color_hex", "host", "host_hex", "color_final", "host_final",
+                 "area_px", "width_px", "length_px", "cut", "reason", "ridge"}
+
+
+@pytest.fixture(scope="module")
+def gapped(tmp_path_factory):
+    return _widen_plan(tmp_path_factory.mktemp("gapped"), lined_disc(),
+                       text=b"thin_lines: gap\n")
+
+
+def test_gap_records_the_lines_block(gapped, lined):
+    sel, out, rec = gapped
+    assert rec["schema"] == "tdmg.colors/5"
+    assert rec["methods"]["lines"] == GAPS_METHOD == rec["identity"]["methods"]["lines"]
+    assert GAPS_METHOD != LINES_METHOD
+    settings = rec["identity"]["settings"]
+    assert settings["thin_lines"] == "gap" and settings["gap_width_mm"] == 0.41
+    assert "line_width_mm" not in settings
+    assert rec["settings"]["settings"] == settings
+    assert rec["settings"]["sources"]["gap_width_mm"] == "rule"
+    rules = rec["identity"]["rules"]
+    assert {rid: rules[rid] for rid in LINE_RULE_IDS} == {
+        rid: float(RULES[rid].default) for rid in LINE_RULE_IDS}
+    assert "color.lines.gap_width" not in rules     # hashed as settings.gap_width_mm
+    block = rec["lines"]
+    assert set(block) == {"mode", "method", "width_mm", "width_px", "rules", "cut_after",
+                          "notes", "items"}
+    assert block["mode"] == "gap" and block["method"] == GAPS_METHOD
+    assert block["width_mm"] == 0.41 == settings["gap_width_mm"]
+    assert block["width_px"] == 0.41 / rec["mm_per_px"]
+    assert block["rules"] == {rid: float(RULES[rid].default) for rid in LINE_RULE_IDS}
+    assert "no plastic" in block["notes"][0]
+    (item,) = block["items"]
+    assert set(item) == GAP_ITEM_KEYS
+    assert item["cut"] is True and item["reason"] is None
+    # Found exactly as widen finds it (at the same width).
+    (widened,) = lined[2]["lines"]["items"]
+    for key in GAP_ITEM_KEYS - {"cut", "reason"}:
+        assert item[key] == widened[key], key
+    assert rec["colors_id"] != lined[2]["colors_id"]
+    verify_colors(out, sel)
+
+
+def _gap_fine(out, sel, rec):
+    """The preview's fine map with the grooves cut, rebuilt from the verified plan."""
+    v = verify_colors(out, sel)
+    s = v.supersample
+    fine = smooth_labels(v.labels, v.sigma_px, s).fine
+    return cut_recorded_lines(fine, s, rec["lines"], len(rec["palette"])), s
+
+
+def test_gap_keeps_the_remove_plans_labels_and_cuts_the_preview(gapped, tmp_path):
+    sel, out, rec = gapped
+    removed = run(sel, tmp_path / "rm", width_mm=LINE_WIDTH_MM)
+    # labels.png is the cleaned map, as under remove: the line went to its host.
+    assert (np.asarray(Image.open(out / "labels.png"))
+            == np.asarray(Image.open(tmp_path / "rm" / "labels.png"))).all()
+    assert rec["palette"] == removed["palette"]
+    w = rec["input"]["width_px"]
+    brown = tuple(rec["palette"][rec["lines"]["items"][0]["host_final"]]["rgb"])
+    for col in (60, 95, 130):
+        assert _right_panel_px(out / "regions.png", 121, col, w) == GAP_DISPLAY_RGB
+        assert _right_panel_px(tmp_path / "rm" / "regions.png", 121, col, w) == brown
+    assert rec["preview"]["gap_rgb"] == list(GAP_DISPLAY_RGB)
+    assert "gap_rgb" not in removed["preview"]
+    # The legend row adds strip rows; the left panel is the remove plan's.
+    a = np.asarray(Image.open(out / "regions.png"))
+    b = np.asarray(Image.open(tmp_path / "rm" / "regions.png"))
+    assert a.shape[0] > b.shape[0] and (a.shape[0] - b.shape[0]) % (ROW_PX * PREVIEW_SCALE) == 0
+    h = rec["input"]["height_px"] * PREVIEW_SCALE
+    assert (a[:h, :w * PREVIEW_SCALE] == b[:h, :w * PREVIEW_SCALE]).all()
+    assert lines_legend(rec["lines"]) == "gap (no plastic), 1 line, 0.41 mm (thin_lines: gap)"
+    # Magenta: no filament or outline band looks like it (quality review, M2).
+    assert GAP_DISPLAY_RGB == (255, 0, 255)
+
+
+def test_gap_cuts_a_groove_of_the_gap_width(gapped):
+    # Measured across the fine map, away from the line's ends: gap_width_mm, to one fine
+    # pixel (0.025 mm at 0.1 mm/px and supersample 4).
+    sel, out, rec = gapped
+    cut, s = _gap_fine(out, sel, rec)
+    gap = cut == len(rec["palette"])
+    across = gap.sum(axis=0)
+    cols = np.arange((LINE_COLS[0] + 5) * s, (LINE_COLS[1] - 5) * s)
+    width_mm = across[cols] / s * rec["mm_per_px"]
+    assert np.all(np.abs(width_mm - 0.41) <= rec["mm_per_px"] / s + 1e-9), width_mm
+    # Centred on the found line (image rows 120-122, centre 121.5).
+    rows = np.nonzero(gap[:, cols[0]])[0]
+    assert abs((rows.min() + rows.max() + 1) / 2 / s - 121.5) <= 1 / s
+    # A wider gap_width_mm cuts a wider groove.
+    sel2, out2, rec2 = _widen_plan(out.parent.parent / "wide", lined_disc(),
+                                   text=b"thin_lines: gap\ngap_width_mm: 0.8\n")
+    cut2, _ = _gap_fine(out2, sel2, rec2)
+    across2 = (cut2 == len(rec2["palette"])).sum(axis=0)
+    assert np.all(np.abs(across2[cols] / s * rec2["mm_per_px"] - 0.8)
+                  <= rec2["mm_per_px"] / s + 1e-9)
+
+
+def test_a_color_used_only_by_the_line_drops_out_and_the_line_is_still_cut(tmp_path):
+    # Red is only the line (no garnish, outline_color none): cleanup gives it to the brown,
+    # so red leaves the palette and needs no AMS slot; the groove is still cut.
+    sel, out, rec = _widen_plan(tmp_path, lined_disc(garnish=False),
+                                text=b"thin_lines: gap\noutline_color: none\n")
+    assert RED_HEX not in [p["hex"] for p in rec["palette"]]
+    (item,) = rec["lines"]["items"]
+    assert item["color_final"] is None and item["host_final"] is not None
+    assert item["cut"] is True and item["reason"] is None
+    assert lines_legend(rec["lines"]).startswith("gap (no plastic), 1 line,")
+    verify_colors(out, sel)
+
+
+def test_a_line_merged_into_its_host_is_still_cut(gapped, tmp_path):
+    red, brown = _ext_index(gapped[2], RED_HEX), _ext_index(gapped[2], BROWN_HEX)
+    sel, out, rec = _widen_plan(tmp_path, lined_disc(), text=(
+        f"thin_lines: gap\nmerge: [[{red}, {brown}]]\n".encode()))
+    (item,) = rec["lines"]["items"]
+    assert item["color_final"] == item["host_final"] is not None
+    assert item["cut"] is True and item["reason"] is None
+    verify_colors(out, sel)
+
+
+def test_a_line_under_the_kept_band_is_still_cut(tmp_path):
+    # Under widen the band covers the line, which then paints no pixel; a groove is cut
+    # whatever the color under it.
+    sel, out, rec = _widen_plan(tmp_path, _fringed_line(),
+                                text=b"thin_lines: gap\noutlines: keep\n")
+    (item,) = [it for it in rec["lines"]["items"] if it["color_hex"] == RED_HEX]
+    assert item["cut"] is True and item["reason"] is None
+    verify_colors(out, sel)
+
+
+def test_a_line_whose_host_has_no_final_color_is_not_cut(gapped, tmp_path, monkeypatch):
+    sel, _, rec0 = gapped
+    host = rec0["lines"]["items"][0]["host"]
+    real = tdmg.colors.plan_colors
+
+    def patched(*a, **kw):
+        plan = real(*a, **kw)
+        return dataclasses.replace(
+            plan, fate=tuple("cleanup" if i == host else f for i, f in enumerate(plan.fate)),
+            final_index=tuple(None if i == host else f
+                              for i, f in enumerate(plan.final_index)))
+    monkeypatch.setattr(tdmg.colors, "plan_colors", patched)
+    rec = run(sel, tmp_path / "out", width_mm=LINE_WIDTH_MM, flags={"thin_lines": "gap"})
+    (item,) = rec["lines"]["items"]
+    assert item["host_final"] is None and item["cut"] is False
+    assert item["reason"] == (f"its host {host} ({item['host_hex']}) has no final color "
+                              "(fate cleanup)")
+    assert lines_legend(rec["lines"]) == (
+        "gap (no plastic), 0 lines, 0.41 mm (thin_lines: gap), 1 found but not cut")
+
+
+def test_a_line_that_cuts_no_pixel_is_not_cut(gapped, tmp_path, monkeypatch):
+    # The cut test runs on the cleaned labels at the fine map's resolution: a line whose
+    # discs cover no pixel of the model there is recorded cut false (as widen's drawn).
+    real = tdmg.colors.cut_lines
+
+    def nothing(fine, *a, **kw):
+        _, counts = real(fine, *a, **kw)
+        return fine.copy(), tuple(0 for _ in counts)
+    monkeypatch.setattr(tdmg.colors, "cut_lines", nothing)
+    rec = run(gapped[0], tmp_path / "out", width_mm=LINE_WIDTH_MM,
+              flags={"thin_lines": "gap"})
+    (item,) = rec["lines"]["items"]
+    assert item["cut"] is False and "cuts no pixel" in item["reason"]
+
+
+def test_a_gap_width_outside_gap_leaves_widen_and_remove_unchanged(lined, tmp_path):
+    # gap_width_mm in a widen or remove config is unused and not recorded: the plan is
+    # the one made without it, but for the config file's hash.
+    sel = lined[0]
+    rec = _widen_plan(tmp_path / "w", lined_disc(),
+                      text=b"thin_lines: widen\ngap_width_mm: 0.3\n")[2]
+    assert rec["colors_id"] == lined[2]["colors_id"] and rec["lines"] == lined[2]["lines"]
+    assert "gap_width_mm" not in rec["settings"]["settings"]
+    removed = run(sel, tmp_path / "rm", width_mm=LINE_WIDTH_MM)
+    cfg = tmp_path / "rm.yaml"
+    cfg.write_bytes(b"gap_width_mm: 0.3\n")
+    rec = run(sel, tmp_path / "rm2", width_mm=LINE_WIDTH_MM, config_path=cfg)
+    assert rec["colors_id"] == removed["colors_id"] and "lines" not in rec
+
+
+def _set_mode(mode):
+    return lambda r: r["lines"].update(mode=mode)
+
+
+def _gap_width(width):
+    def change(r):
+        r["identity"]["settings"]["gap_width_mm"] = width
+        r["settings"]["settings"]["gap_width_mm"] = width
+        r["colors_id"] = colors_id(r["identity"])
+    return change
+
+
+def _as_widen(r):
+    # The gap record's settings turned into a widen plan's.
+    for s in (r["identity"]["settings"], r["settings"]["settings"]):
+        s["thin_lines"] = "widen"
+        s["line_width_mm"] = s.pop("gap_width_mm")
+    src = r["settings"]["sources"]
+    src["line_width_mm"] = src.pop("gap_width_mm")
+    r["colors_id"] = colors_id(r["identity"])
+
+
+def _methods_lines(method):
+    def change(r):
+        for m in (r["identity"]["methods"], r["methods"]):
+            m["lines"] = method
+        r["colors_id"] = colors_id(r["identity"])
+    return change
+
+
+@pytest.mark.parametrize("change, message", [
+    (_set_schema("tdmg.colors/4"),
+     "is a tdmg.colors/4 record, but its settings make it a tdmg.colors/5"),
+    (lambda r: r["lines"].pop("mode"), "lines must hold exactly"),
+    (_set_mode("widen"), "lines mode must be gap"),
+    (lambda r: r["lines"].update(method=LINES_METHOD), "lines method must be"),
+    (lambda r: r["lines"].update(width_mm=0.5), "lines width_mm must be settings.gap_width"),
+    (_gap_width(0.5), "lines width_mm must be settings.gap_width_mm"),
+    (_gap_width(0.0), "identity.settings.gap_width_mm is invalid"),
+    (_gap_width("0.41"), "identity.settings.gap_width_mm is invalid"),
+    (lambda r: r["lines"].update(width_px=4), "lines width_px must be"),
+    (lambda r: r["lines"].update(notes=[]), "cut_after and notes"),
+    (_item(lambda it: it.update(cut=False, reason="why")),
+     r"rebuilt from its identity at lines\.items\[0\]\.cut"),
+    (_item(lambda it: it.update(cut=1)), "cut must be true or false"),
+    (_item(lambda it: it.update(cut=False)), "a line not cut needs a reason"),
+    (_item(lambda it: it.update(reason="why")), "a cut line has no reason"),
+    (_item(lambda it: it.update(drawn=it.pop("cut"))), r"items\[0\] must hold exactly"),
+    (_item(lambda it: it.update(host_final=None)), "host_final is not the"),
+    (_item(_move_ridge_point), r"rebuilt from its identity at lines\.items\[0\]\.ridge"),
+    (_methods_lines(LINES_METHOD), ("identity.methods.lines is inside-one-color-lines/2, "
+                                    "the method of thin_lines widen, but its settings have "
+                                    "thin_lines gap")),
+    (_as_widen, ("identity.methods.lines is inside-one-color-gaps/1, the method of "
+                 "thin_lines gap, but its settings have thin_lines widen")),
+    (lambda r: (r["identity"]["settings"].update(line_width_mm=0.41), _rehash(r)),
+     "identity.settings must hold exactly"),
+], ids=["schema 4", "no mode", "mode widen", "block method", "width_mm", "setting width",
+        "setting zero", "setting text", "width_px", "notes", "cut flipped", "cut int",
+        "cut no reason", "reason", "drawn key", "host final", "ridge moved",
+        "widen method", "as widen", "line width key"])
+def test_verify_colors_checks_the_gap_lines(gapped, tmp_path, change, message):
+    sel, out, _ = gapped
+    d = _copy(out, tmp_path, "colors")
+    _edit_record(d, change)
+    with pytest.raises(ColorsError, match=message):
+        verify_colors(d, sel)
+
+
+@pytest.mark.parametrize("change, message", [
+    (_set_mode("widen"), "lines must hold exactly"),
+    (_set_mode("gap"), "lines must hold exactly"),
+    (_methods_lines(GAPS_METHOD), ("identity.methods.lines is inside-one-color-gaps/1, the "
+                                   "method of thin_lines gap, but its settings have "
+                                   "thin_lines widen")),
+], ids=["mode widen", "mode gap", "gap method"])
+def test_verify_colors_never_reads_a_widen_record_as_gap(lined, tmp_path, change, message):
+    sel, out, _ = lined
+    d = _copy(out, tmp_path, "colors")
+    _edit_record(d, change)
+    with pytest.raises(ColorsError, match=message):
+        verify_colors(d, sel)
+
+
+def test_verify_colors_refuses_gap_keys_in_a_remove_plan(done, sel, tmp_path):
+    def add(r):
+        for s in (r["identity"]["settings"], r["settings"]["settings"]):
+            s.update(thin_lines="remove", gap_width_mm=0.41)
+        r["settings"]["sources"].update(thin_lines="config", gap_width_mm="rule")
+        r["colors_id"] = colors_id(r["identity"])
+    d = _copy(done[1], tmp_path, "colors")
+    _edit_record(d, add)
+    with pytest.raises(ColorsError, match="identity.settings must hold exactly"):
+        verify_colors(d, sel)
+
+
+def _drop_edges(r):
+    for s in (r["identity"]["settings"], r["settings"]["settings"]):
+        s.pop("edges")
+    r["settings"]["sources"].pop("edges")
+    _rehash(r)
+
+
+def test_the_settings_message_names_the_line_keys_only_when_they_differ(gapped, tmp_path):
+    # Quality review of gap Tasks 1-2, M5.
+    sel, out, _ = gapped
+    d = _copy(out, tmp_path, "colors")
+    _edit_record(d, _drop_edges)
+    with pytest.raises(ColorsError, match="identity.settings must hold exactly") as e:
+        verify_colors(d, sel)
+    assert "only under thin_lines" not in str(e.value)
+    d = _copy(out, tmp_path, "colors2")
+    _edit_record(d, lambda r: (r["identity"]["settings"].update(line_width_mm=0.41),
+                               _rehash(r)))
+    with pytest.raises(ColorsError, match="only under thin_lines widen") as e:
+        verify_colors(d, sel)
+
+
+def test_a_gap_plan_that_finds_no_line_says_so_and_why(tmp_path):
+    # Spec review of gap Tasks 1-2, item 2: find_lines runs at gap_width_mm, so a groove
+    # width far below the drawn line finds nothing. The plan says so (lines notes, the
+    # preview and the CLI's lines), and that the width sets which lines are found.
+    sel, out, rec = _widen_plan(tmp_path, lined_disc(),
+                                text=b"thin_lines: gap\ngap_width_mm: 0.05\n")
+    block = rec["lines"]
+    assert block["items"] == []
+    assert block["notes"] == [GAPS_NOTE, GAPS_NONE_FOUND]
+    assert "gap_width_mm" in GAPS_NONE_FOUND and "which lines are found" in GAPS_NONE_FOUND
+    assert lines_notice(block) == GAPS_NONE_FOUND
+    # regions.png has the notice as a row of its own.
+    a = np.asarray(Image.open(out / "regions.png"))
+    _, out2, rec2 = _widen_plan(tmp_path / "plain", lined_disc(),
+                                   text=b"thin_lines: gap\n")
+    b = np.asarray(Image.open(out2 / "regions.png"))
+    assert rec2["lines"]["notes"] == [GAPS_NOTE] and lines_notice(rec2["lines"]) is None
+    assert a.shape[0] > b.shape[0]
+    verify_colors(out, sel)
+    # The notice is this version's: a gap record whose notes leave it out is refused.
+    d = _copy(out, tmp_path, "colors")
+    _edit_record(d, lambda r: r["lines"].update(notes=[GAPS_NOTE]))
+    with pytest.raises(ColorsError, match="cut_after and notes"):
+        verify_colors(d, sel)
+
+
+def test_widen_has_no_notice(lined):
+    assert lines_notice(lined[2]["lines"]) is None

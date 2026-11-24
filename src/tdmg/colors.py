@@ -30,6 +30,14 @@ defaults), and then:
    legend row; labels.png stays the cleaned map without them, and tdmg flat --colors
    draws them from the record. Under remove none of this happens and the record is the
    tdmg.colors/4 record from before the line step.
+7. Under thin_lines gap only (docs/plans/2026-11-23-gap-lines.md, Task 2): the same lines
+   are found and recorded (lines_block, with mode "gap", width_mm settings.gap_width_mm,
+   and cut instead of drawn), with methods.lines GAPS_METHOD and the same six line rules
+   (schema tdmg.colors/5). The plan's cleaned map is the remove plan's: the lines went to
+   their host in cleanup, so a color used only by the lines leaves the palette. The
+   preview cuts the grooves on the fine map (cut_recorded_lines) and shows them in
+   GAP_DISPLAY_RGB, a display color only, with a legend row (lines_legend); labels.png
+   stays the cleaned map without them.
 
 It writes labels.png, regions.png and colors.json (the record, last) into a new or empty
 folder, through tdmg.records.write_outputs. Everything is computed and encoded in memory
@@ -67,15 +75,18 @@ from tdmg.color_config import (
     SMOOTH_RULE,
     ColorConfigError,
     check_base,
+    cuts_gaps,
     edge_sigma_px,
+    finds_lines,
     palette_cap,
     recorded_settings,
     resolve_color_config,
-    widens,
 )
 from tdmg.color_lines import (
+    GAPS_METHOD,
     LINES_METHOD,
     closing_params,
+    cut_lines,
     draw_lines,
     find_lines,
     paint_lines,
@@ -109,11 +120,13 @@ from tdmg.smoothing import (
 # wide_components and specks_not_drawn (the changed outline step is methods.outline);
 # tdmg.colors/4 (Task 8 review) adds the extraction fate "band". tdmg.colors/5
 # (docs/plans/2026-11-19-widen-lines.md, Task 5) adds the lines block, methods.lines and
-# the line rules (LINES_RULES) in identity.rules; only a thin_lines widen plan is written as /5, so
-# a remove plan stays the /4 record it was before the line step existed.
+# the line rules (LINES_RULES) in identity.rules; only a thin_lines widen or gap plan is
+# written as /5 (a gap plan's lines block has mode "gap", and its methods.lines is
+# GAPS_METHOD; docs/plans/2026-11-23-gap-lines.md, Task 2), so a remove plan stays the /4
+# record it was before the line step existed.
 COLORS_ALGORITHM_VERSION = "colors-2"
 REMOVE_RECORD_SCHEMA = "tdmg.colors/4"     # thin_lines remove (or absent)
-WIDEN_RECORD_SCHEMA = "tdmg.colors/5"      # thin_lines widen
+WIDEN_RECORD_SCHEMA = "tdmg.colors/5"      # thin_lines widen or gap
 RECORD_SCHEMAS = (REMOVE_RECORD_SCHEMA, WIDEN_RECORD_SCHEMA)
 RECORD_NAME = "colors.json"
 # The printer profile tdmg colors plans for (its palette cap and nozzle); tdmg job run uses
@@ -187,6 +200,32 @@ LINES_LEGEND = ("lines: {drawn} drawn at {width:g} mm after cleanup (thin_lines:
 LINES_PAINTS_NOTHING = ("it paints no pixel: no pixel of its host {host} is left within its "
                         "drawn width after cleanup (covered, for example by the kept "
                         "outline band)")
+
+# --- thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 2) ---------------------------
+# The same lines and rules as widen; the lines block adds mode "gap" (absent means widen,
+# so a widen block is the one from before gap existed) and records cut, not drawn.
+GAP_MODE = "gap"
+GAPS_CUT_AFTER = "cleanup and smoothing, on the fine map"
+GAPS_NOTE = ("cut after cleanup and smoothing as empty grooves (no plastic in the colored "
+             "skin, the base below), so cleanup's flat.sliver.opening_width floor does not "
+             "apply to them; one print at 0.41 mm, face up, is the only evidence for this "
+             "width (color.lines.gap_width)")
+# The preview's color for groove pixels. Display only: not a filament and not a threshold.
+# Magenta, which no filament or kept outline band is likely to look like (a dark grey, as
+# the printed groove looked, could not be told from a near-black band; quality review of
+# gap Tasks 1-2, M2).
+GAP_DISPLAY_RGB = (255, 0, 255)
+GAPS_LEGEND = "gap (no plastic), {cut} line{s}, {width:g} mm (thin_lines: gap){skipped}"
+# Why a line whose host is final is not cut: its discs cover no pixel of the model on the
+# cleaned labels at the fine map's resolution (as LINES_PAINTS_NOTHING for widen).
+GAPS_CUTS_NOTHING = ("it cuts no pixel: no pixel of the model is left within its groove "
+                     "width after cleanup that an earlier line has not cut")
+# The note a gap plan adds when find_lines found no line (spec review of gap Tasks 1-2):
+# find_lines runs at gap_width_mm, as widen's at line_width_mm, so the width also sets
+# which lines are found, and a groove width far from the drawn lines' finds none.
+GAPS_NONE_FOUND = ("thin_lines gap: no thin line was found, so no groove is cut; "
+                   "gap_width_mm also sets which lines are found (lines about that wide), "
+                   "so a width far from the drawn lines' finds none")
 
 
 def legend_rows(edges: str) -> list[str]:
@@ -267,24 +306,26 @@ def colors_identity(*, methods: dict, selection_id: str, cutout_pixels_sha256: s
                     nozzle_diameter_mm: float, rules: dict, supersample: int) -> dict:
     """The identity of a color plan: the dict that colors_id hashes, stored in colors.json.
 
-    methods: the algorithm versions (colors, quantize, outline, cleanup, labels). settings:
-    the resolved values of every key (colors, extract, edges, base, outlines,
-    outline_color, merge, outline_width_mm, and thin_lines and line_width_mm under
-    thin_lines widen only: tdmg.color_config.recorded_settings leaves both out under
-    remove, so a remove plan keeps the colors_id from before they existed), not their
-    sources: the same values from a flag, a file or a default give the same plan.
-    outline_width_mm is in it under drop too, where it is unused: a documented choice, so
-    the identity is every resolved setting (but the two line keys under remove). The
-    rules that only give a setting's default (color.extract.default_count,
-    color.outline.keep_width, color.lines.width) are therefore never in rules; their
-    values are hashed as settings.extract, settings.outline_width_mm and (under widen)
-    settings.line_width_mm.
+    methods: the algorithm versions (colors, quantize, outline, cleanup, labels, and lines
+    under widen or gap). settings: the resolved values of every key (colors, extract,
+    edges, base, outlines, outline_color, merge, outline_width_mm, thin_lines and
+    line_width_mm under thin_lines widen only, thin_lines and gap_width_mm under gap only:
+    tdmg.color_config.recorded_settings leaves the line keys out under remove, so a remove
+    plan keeps the colors_id from before they existed, and gap_width_mm out under widen,
+    so a widen plan keeps the colors_id from before gap existed), not their sources: the
+    same values from a flag, a file or a default give the same plan. outline_width_mm is
+    in it under drop too, where it is unused: a documented choice, so the identity is
+    every resolved setting (but the line keys the mode does not use). The rules that only
+    give a setting's default (color.extract.default_count, color.outline.keep_width,
+    color.lines.width, color.lines.gap_width) are therefore never in rules; their values
+    are hashed as settings.extract, settings.outline_width_mm, (under widen)
+    settings.line_width_mm and (under gap) settings.gap_width_mm.
     printer: the profile id (as flat_identity's params hold it). rules: {rule id: registry
     value} for every rule used: the two cleanup rules (the island rule's own
     min_square_side, not the derived area), the edges preset's rule, if any, the outline
     rules that decided the plan (the thin share under auto, the
-    wide-area ratio with a family), the two shade rules, and under thin_lines widen only
-    the six line rules (LINES_RULES: color.lines.host_share and min_elongation, added
+    wide-area ratio with a family), the two shade rules, and under thin_lines widen or gap
+    only the six line rules (LINES_RULES: color.lines.host_share and min_elongation, added
     with the line step, docs/plans/2026-11-19-widen-lines.md Task 5, and the four ridge
     rules, loop_path_factor, run_tolerance, close_reach and ridge_smooth, added after the
     Codex review of the fixes). The preview's
@@ -438,7 +479,8 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
                    edges: str, vanished: set[int], extracted: list[dict],
                    outline: dict, shade: list[dict],
                    not_ready_reason: str | None, outer: np.ndarray,
-                   lines_row: str | None = None) -> np.ndarray:
+                   lines_row: str | None = None, gap_row: str | None = None
+                   ) -> np.ndarray:
     """The review preview: two panels side by side, then the swatch strip.
 
     fine is smooth_labels' fine map at supersample s (its shape is (H s, W s)); vanished
@@ -463,15 +505,20 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
     hex code, share of the extraction, its fate and flags (extracted_text, from the
     record's outline block and shade pairs), then the merge hint (MERGE_HINT) and the
     shade-pair rows. lines_row (thin_lines widen only: lines_legend) is the next row; the
-    caller has already drawn the lines on fine. When the plan is not ready, a last row
-    gives the reason (not_ready_line).
+    caller has already drawn the lines on fine. gap_row (thin_lines gap only:
+    lines_legend): the caller has cut the grooves on fine with the label len(palette),
+    which the right panel shows in GAP_DISPLAY_RGB, and the row, with a swatch of that
+    color, comes right after the extracted colors' rows (before the merge hint, which so
+    still wraps; the extracted swatches keep their place). When the plan is not ready, a
+    last row gives the reason (not_ready_line).
     """
     h, w = mask.shape
     p = PREVIEW_SCALE
     big_mask = enlarge(mask, p)
     board = background(h * p, w * p)
     left = np.where(big_mask[..., None], enlarge(cutout_rgb, p), board)
-    pal = np.array([e["rgb"] for e in palette], np.uint8)
+    pal = np.array([e["rgb"] for e in palette]
+                   + ([list(GAP_DISPLAY_RGB)] if gap_row is not None else []), np.uint8)
     right = np.where(outer[..., None], pal[_fine_to_preview(fine, h, w, supersample)],
                      board)
     edge = _inner_edge(enlarge(changed, p))
@@ -489,6 +536,8 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
     for e in extracted:
         rows.append((e["rgb"], f"{e['index']}  {e['hex']}  {e['share']:6.1%}  "
                                + extracted_text(e, outline, shade, extracted)))
+    if gap_row is not None:
+        rows.append((GAP_DISPLAY_RGB, gap_row))
     rows.append((None, MERGE_HINT))
     for line in shade_pair_lines(shade):
         rows.append((None, line))
@@ -585,9 +634,10 @@ def _make_colors(selection_dir, out_dir, width_mm, flags, config_path, rules, pr
     edge_sigma_px(resolved.settings["edges"], rules)    # refuse a bad preset before reading
     sel = read_selection(selection_dir, cutout=True)
     create_folder = check_output_dir(out_dir)
-    # The record's settings and sources, and so the identity's settings, leave out
-    # thin_lines and line_width_mm under remove: such a plan is byte-identical to one made
-    # before the keys existed (recorded_settings).
+    # The record's settings and sources, and so the identity's settings, hold only the line
+    # keys of the plan's mode: none under remove (a plan byte-identical to one made before
+    # the keys existed), thin_lines and line_width_mm under widen (as before gap existed),
+    # thin_lines and gap_width_mm under gap (recorded_settings).
     settings_block = resolved.as_record()
     settings_block["settings"], settings_block["sources"] = recorded_settings(
         settings_block["settings"], settings_block["sources"])
@@ -637,7 +687,8 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
     plan = plan_colors(sel.cutout_rgb, sel.mask, settings, limits, rules)
     extracted, outline, merges = plan.extracted, plan.outline, plan.merges
     lines_record = (lines_block(plan, settings, rules, mm_per_px, limits, supersample)
-                    if widens(settings) else None)
+                    if finds_lines(settings) else None)
+    gap = cuts_gaps(settings)
     cleaned, log = plan.cleaned, plan.log
     n_ext = len(extracted.hex)
     k = len(cleaned.hex)
@@ -690,15 +741,18 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
     files, regions = {}, None
     if render:
         fine = smoothed.fine
-        if lines_record is not None:
+        if gap:
+            fine = cut_recorded_lines(fine, smoothed.supersample, lines_record, k)
+        elif lines_record is not None:
             fine = draw_recorded_lines(fine, smoothed.supersample, lines_record)
+        legend = None if lines_record is None else lines_legend(lines_record)
         regions = _regions_image(sel.cutout_rgb, sel.mask, palette, fine,
                                  smoothed.supersample, changed_mask(plan.banded, cleaned),
                                  settings["edges"], set(smoothed.vanished),
                                  extraction_palette, outline_record, shade_record, reason,
                                  outline_preview_mask(sel.mask, outer_sigma),
-                                 lines_row=(None if lines_record is None
-                                            else lines_legend(lines_record)))
+                                 lines_row=lines_notice(lines_record) if gap else legend,
+                                 gap_row=legend if gap else None)
         files = {"labels.png": png_bytes(labels8), "regions.png": png_bytes(regions)}
 
     methods = {"colors": COLORS_ALGORITHM_VERSION, "quantize": METHOD,
@@ -713,7 +767,7 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
     used_rules.update(dict(outline.thresholds))
     used_rules.update(dict(plan.shade_rules))
     if lines_record is not None:
-        methods["lines"] = LINES_METHOD
+        methods["lines"] = lines_record["method"]     # LINES_METHOD, or GAPS_METHOD
         used_rules.update({rid: lines_record["rules"][rid] for rid in LINES_RULES})
     limits_record = json_plain(dataclasses.asdict(limits))
     identity = colors_identity(
@@ -759,8 +813,9 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
         # (the core excluded), by extraction index; flagged for the owner, never applied.
         # merge: the suggested [from, into].
         "shade_pairs": shade_record,
-        # Under thin_lines widen only (lines_block): the thin lines found inside one other
-        # color, drawn on the fine map after cleanup and smoothing.
+        # Under thin_lines widen or gap only (lines_block): the thin lines found inside one
+        # other color, drawn (widen) or cut as grooves (gap) on the fine map after cleanup
+        # and smoothing.
         **({} if lines_record is None else {"lines": lines_record}),
         # The extraction (quantize at extract colors). dropped: palette colors the final
         # nearest reassignment left empty.
@@ -785,7 +840,9 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
                     "background": {"checker_shades": list(BACKGROUND_SHADES),
                                    "cell_px": CHECKER_CELL_PX},
                     "changed_outline": "inner edge of the pixels cleanup changed, black and "
-                                       "white dashes"},
+                                       "white dashes",
+                    # Under thin_lines gap only: the grooves' display color.
+                    **({"gap_rgb": list(GAP_DISPLAY_RGB)} if gap else {})},
         "outputs": ({name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
                     if render else None),
         # Decoded pixels, so a pixel difference can be told from a PNG encoding difference.
@@ -814,7 +871,10 @@ def line_rule(rules: dict, rule_id: str) -> float:
 def lines_block(plan, settings, rules: dict, mm_per_px: float, limits,
                 supersample: int) -> dict:
     """The record's lines block under thin_lines widen (docs/plans/2026-11-19-widen-
-    lines.md, Task 5; design item 5).
+    lines.md, Task 5; design item 5) or gap (docs/plans/2026-11-23-gap-lines.md, Task 2).
+
+    Under gap (gap_block, below) the lines are found as here, at width_px = gap_width_mm /
+    mm_per_px. Under widen:
 
     width_px = line_width_mm / mm_per_px. find_lines runs on the extracted colors with the
     outline family, the limits (island area), width_px and the two rules. Each line's color
@@ -833,16 +893,19 @@ def lines_block(plan, settings, rules: dict, mm_per_px: float, limits,
     identity.rules); the width is the setting line_width_mm (width_mm here), not the
     width rule's default. Drawing reads its smoothing from rules (draw_recorded_lines).
     """
+    gap = cuts_gaps(settings)
     values = {rid: line_rule(rules, rid) for rid in LINES_RULES}
     try:
         closing = closing_params(values[LINES_LOOP_RULE], values[LINES_TOLERANCE_RULE],
                                  values[LINES_REACH_RULE])
     except ColorError as e:
         raise ColorsError(f"the line rules: {e}") from None
-    width_mm = settings["line_width_mm"]
+    width_mm = settings["gap_width_mm"] if gap else settings["line_width_mm"]
     width_px = width_mm / mm_per_px
     found = find_lines(plan.extracted, plan.outline.family, limits, width_px,
                        values[LINES_HOST_RULE], values[LINES_ELONGATION_RULE], closing)
+    if gap:
+        return gap_block(plan, found, values, width_mm, width_px, supersample)
     hexes = plan.extracted.hex
     items = []
     for ln in found:
@@ -854,21 +917,11 @@ def lines_block(plan, settings, rules: dict, mm_per_px: float, limits,
             reason = _no_final_color("host", ln.host, plan)
         elif cf == hf:
             reason = f"its color and its host end in the same final color {cf} (a merge)"
-        items.append({"color": ln.color, "color_hex": hexes[ln.color], "host": ln.host,
-                      "host_hex": hexes[ln.host], "color_final": cf, "host_final": hf,
-                      "area_px": ln.area_px, "width_px": ln.width_px,
-                      "length_px": ln.length_px, "drawn": reason is None, "reason": reason,
-                      "ridge": [[r, c] for r, c in ln.ridge]})
+        items.append(_line_item(ln, hexes, cf, hf, "drawn", reason))
     eligible = [it for it in items if it["drawn"]]
     if eligible:
         s = check_supersample(supersample)
-        # int16 holds every final index and OUTSIDE (-1): the palette is below
-        # LABELS_OUTSIDE (255), which build_colors checks before writing labels.png.
-        labels = np.asarray(plan.cleaned.labels)
-        if len(plan.cleaned.hex) >= 2 ** 15:
-            raise ColorsError(f"{len(plan.cleaned.hex)} colors do not fit the line test")
-        cleaned = labels.astype(np.int16)
-        unsmoothed = np.repeat(np.repeat(cleaned, s, axis=0), s, axis=1)
+        unsmoothed = _unsmoothed_fine(plan, s)
         _, painted = paint_lines(unsmoothed, s, [(it["color_final"], it["host_final"],
                                                   it["ridge"]) for it in eligible], width_px,
                                  smooth_px=values[LINES_SMOOTH_RULE])
@@ -879,6 +932,75 @@ def lines_block(plan, settings, rules: dict, mm_per_px: float, limits,
     return {"method": LINES_METHOD, "width_mm": width_mm, "width_px": width_px,
             "rules": values,
             "drawn_after": LINES_DRAWN_AFTER, "notes": [LINES_NOTE], "items": items}
+
+
+def gap_block(plan, found, values: dict, width_mm: float, width_px: float,
+              supersample: int) -> dict:
+    """The lines block under thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 2):
+    the lines find_lines found (found), each recorded with the same fields as under widen
+    but cut (and its reason) in place of drawn. A line is cut when its host has a final
+    color (its own color is not needed: a color used only by the lines leaves the palette
+    in cleanup) and it cuts at least one pixel: tdmg.color_lines.cut_lines cuts the lines
+    that may be cut, in order, at width_px on the cleaned labels split into supersample x
+    supersample fine pixels with no smoothing (as lines_block's paint test, so the record
+    does not depend on the smoothing blur), with a label outside the palette; a line that
+    changes no pixel there is not cut (GAPS_CUTS_NOTHING). values: the LINES_RULES'
+    values. The block's keys: mode (GAP_MODE), method (GAPS_METHOD), width_mm (the setting
+    gap_width_mm), width_px, rules, cut_after, notes and items."""
+    hexes = plan.extracted.hex
+    items = []
+    for ln in found:
+        cf, hf = final_color(plan, ln.color), final_color(plan, ln.host)
+        reason = None if hf is not None else _no_final_color("host", ln.host, plan)
+        items.append(_line_item(ln, hexes, cf, hf, "cut", reason))
+    eligible = [it for it in items if it["cut"]]
+    if eligible:
+        s = check_supersample(supersample)
+        unsmoothed = _unsmoothed_fine(plan, s)
+        _, counts = cut_lines(unsmoothed, s, [it["ridge"] for it in eligible], width_px,
+                              smooth_px=values[LINES_SMOOTH_RULE],
+                              gap_label=len(plan.cleaned.hex))
+        for it, n in zip(eligible, counts, strict=True):
+            if not n:
+                it["cut"] = False
+                it["reason"] = GAPS_CUTS_NOTHING
+    return {"mode": GAP_MODE, "method": GAPS_METHOD, "width_mm": width_mm,
+            "width_px": width_px, "rules": values, "cut_after": GAPS_CUT_AFTER,
+            "notes": gap_notes(items), "items": items}
+
+
+def _line_item(ln, hexes, cf, hf, flag: str, reason: str | None) -> dict:
+    """A lines block's item for found line ln: flag is "drawn" (widen) or "cut" (gap),
+    true exactly when there is no reason. The key order is the widen record's."""
+    return {"color": ln.color, "color_hex": hexes[ln.color], "host": ln.host,
+            "host_hex": hexes[ln.host], "color_final": cf, "host_final": hf,
+            "area_px": ln.area_px, "width_px": ln.width_px, "length_px": ln.length_px,
+            flag: reason is None, "reason": reason, "ridge": [[r, c] for r, c in ln.ridge]}
+
+
+def _unsmoothed_fine(plan, s: int) -> np.ndarray:
+    """The plan's cleaned labels split into s x s fine pixels with no smoothing, as int16:
+    the map the paint and cut tests run on. int16 holds every final index, OUTSIDE (-1)
+    and the gap label (the palette's size): the palette is below LABELS_OUTSIDE (255),
+    which build_colors checks before writing labels.png, and here below 2 ** 15 - 1."""
+    k = len(plan.cleaned.hex)
+    if k >= 2 ** 15 - 1:
+        raise ColorsError(f"{k} colors do not fit the line test")
+    cleaned = np.asarray(plan.cleaned.labels).astype(np.int16)
+    return np.repeat(np.repeat(cleaned, s, axis=0), s, axis=1)
+
+
+def gap_notes(items: list) -> list[str]:
+    """A gap block's notes: GAPS_NOTE, and GAPS_NONE_FOUND when no line was found."""
+    return [GAPS_NOTE] + ([] if items else [GAPS_NONE_FOUND])
+
+
+def lines_notice(block: dict) -> str | None:
+    """The plan's warning about its lines, for the preview's and the CLI's rows: under gap
+    with no line found, GAPS_NONE_FOUND; otherwise None (widen has none)."""
+    if block.get("mode") == GAP_MODE and not block["items"]:
+        return GAPS_NONE_FOUND
+    return None
 
 
 def _no_final_color(what: str, i: int, plan) -> str:
@@ -910,8 +1032,30 @@ def draw_recorded_lines(fine: np.ndarray, supersample: int, block: dict) -> np.n
                       smooth_px=block["rules"][LINES_SMOOTH_RULE])
 
 
+def cut_recorded_lines(fine: np.ndarray, supersample: int, block: dict,
+                       gap_label: int) -> np.ndarray:
+    """fine with a gap lines block's cut items cut out as gap_label (cut_lines), in record
+    order, at its width_px: gap_width_mm on the plan's scale (mm_per_px), as the preview
+    cuts them. gap_label: a label outside fine's palette (the preview uses len(palette)).
+
+    The preview's fine map is smooth_labels', which fills the pixels outside the mask with
+    the nearest color, so a groove near the edge also cuts that filled border; only the
+    preview's outer outline hides it there. The 3D build (docs/plans/2026-11-23-gap-
+    lines.md, Task 3) must clip the grooves to the model."""
+    ridges = [it["ridge"] for it in block["items"] if it["cut"]]
+    return cut_lines(fine, supersample, ridges, block["width_px"],
+                     smooth_px=block["rules"][LINES_SMOOTH_RULE], gap_label=gap_label)[0]
+
+
 def lines_legend(block: dict) -> str:
-    """The preview's row about the lines (thin_lines widen only)."""
+    """The preview's (and the CLI's) row about the lines: under widen how many were drawn
+    (LINES_LEGEND), under gap how many were cut (GAPS_LEGEND)."""
+    if block.get("mode") == GAP_MODE:
+        cut = sum(it["cut"] for it in block["items"])
+        skipped = len(block["items"]) - cut
+        return GAPS_LEGEND.format(cut=cut, s="" if cut == 1 else "s",
+                                  width=block["width_mm"],
+                                  skipped=f", {skipped} found but not cut" if skipped else "")
     drawn = sum(it["drawn"] for it in block["items"])
     skipped = len(block["items"]) - drawn
     return LINES_LEGEND.format(drawn=drawn, width=block["width_mm"],

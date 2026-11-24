@@ -28,7 +28,7 @@ can change it per job. Narrower is untested; wider gaps are more visible."
      gives byte-identical records, as today.
    - `colors.gap_width_mm`: the groove's width under `gap`. Its default comes from a new
      rule color.lines.gap_width (planned), 0.41 mm: kind `empirical`, provenance `primary`,
-     validation `calibrated`. It is the first calibrated rule, and its evidence is the
+     validation `calibrated` (as `color.skin.depth_mm` already is). Its evidence is the
      print note: one print, face up, at 0.41 mm, so its notes say that narrower widths
      and face down are untested. The value must be finite and above 0. It is not
      compared with the cleanup opening: a groove holds no plastic, so cleanup's
@@ -37,6 +37,8 @@ can change it per job. Narrower is untested; wider gaps are more visible."
      `remove`; `gap_width_mm` is left out of every record but a gap plan's.
 2. **Finding the lines:** the same `find_lines` as `widen`, with the same rules. These
    are thin lines inside one other color, with their joined, smoothed center lines.
+   `find_lines` runs at `gap_width_mm` (as under `widen` at `line_width_mm`), so the
+   groove width also sets which lines are found; when none is found, the plan says so.
 3. **Outline drop, merges, cleanup and smoothing run as under `remove`.** The line's
    pixels go to the host color first. So the line's own color is kept only if it is
    used elsewhere, and a color used only by the lines no longer needs an AMS slot.

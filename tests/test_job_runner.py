@@ -26,6 +26,8 @@ from typer.testing import CliRunner
 
 from tdmg import job_runner, jobs
 from tdmg.cli import app
+from tdmg.color_config import resolve_color_config
+from tdmg.colors import COLORS_PRINTER
 from tdmg.job_runner import (
     STATE_FILE,
     Machine,
@@ -37,6 +39,8 @@ from tdmg.job_runner import (
     stage_key,
 )
 from tdmg.jobs import JobError, load_job
+from tdmg.profiles import load_printer
+from tdmg.rules import load_rules
 
 fake = test_slice.fake
 prusa = test_slice.prusa
@@ -708,6 +712,7 @@ FULL = {
                    "colors.outlines=drop", "colors.outline_color=none",
                    "colors.merge=[[3, 2]]", "colors.outline_width_mm=0.6",
                    "colors.thin_lines=widen", "colors.line_width_mm=0.45",
+                   "colors.gap_width_mm=0.3",
                    "colored_flat.thickness_mm=3", "colored_flat.width_mm=60",
                    "colored_flat.printer=bambu-a1", "slice.timeout_s=90",
                    "slice.skip_tree_check=true", "slice.face=up"],
@@ -741,6 +746,8 @@ def test_every_parameter_maps_as_the_stage_commands(tmp_path, slicers, case):
     result = _run(folder, orca, proot)
     stages = list(job["stages"])
     assert _stage_lines(result.output) == {s: "ran" for s in stages}, result.output
+    # r2 sets gap_width_mm under widen: unused, and job run says so (quality review, M6).
+    assert ("note: gap_width_mm is set but unused" in _plain(result.output)) == (case == "r2")
     hand = tmp_path / "hand"
     config = tmp_path / "cfg.yaml"
     cfg = colors_config(job["stages"]["colors"]) if "colors" in job["stages"] else None
@@ -1004,9 +1011,12 @@ def test_set_thin_lines_and_line_width(tmp_path):
 
 
 @pytest.mark.parametrize(("assignment", "reason"), [
-    ("colors.thin_lines=thin", "stages.colors.thin_lines Input should be 'remove' or 'widen'"),
+    ("colors.thin_lines=thin",
+     "stages.colors.thin_lines Input should be 'remove', 'widen' or 'gap'"),
     ("colors.line_width_mm=wide", "stages.colors.line_width_mm Input should be a valid number"),
     ("colors.line_width_mm=0", "stages.colors.line_width_mm Input should be greater than 0"),
+    ("colors.gap_width_mm=0", "stages.colors.gap_width_mm Input should be greater than 0"),
+    ("colors.gap_width_mm=.nan", "stages.colors.gap_width_mm Input should be a valid number"),
 ])
 def test_set_refuses_bad_line_settings(tmp_path, assignment, reason):
     folder = _new(tmp_path, "turkey", colors=True)
@@ -1015,6 +1025,39 @@ def test_set_refuses_bad_line_settings(tmp_path, assignment, reason):
     assert result.exit_code == 2
     assert reason in _plain(result.output)
     assert (folder / "job.yaml").read_bytes() == before
+
+
+def test_set_thin_lines_gap_and_gap_width(tmp_path):
+    # docs/plans/2026-11-23-gap-lines.md, Task 1.
+    folder = _new(tmp_path, "turkey", colors=True)
+    _set(folder, "colors.thin_lines=gap", "colors.gap_width_mm=0.41")
+    params = load_job(folder)["stages"]["colors"]
+    assert params["thin_lines"] == "gap" and params["gap_width_mm"] == 0.41
+    _set(folder, "colors.gap_width_mm=1")
+    assert type(load_job(folder)["stages"]["colors"]["gap_width_mm"]) is float
+    assert "gap_width_mm" in job_runner.COLOR_CONFIG_KEYS
+    assert "gap_width_mm" not in job_runner.COLOR_FLAG_KEYS
+    assert colors_config(load_job(folder)["stages"]["colors"]) == (
+        b"gap_width_mm: 1.0\nthin_lines: gap\n")
+
+
+def test_the_colors_stage_writes_the_gap_settings_into_its_config(tmp_path):
+    folder = _new(tmp_path, "turkey", colors=True)
+    _set(folder, "colors.width_mm=60", "colors.thin_lines=gap", "colors.gap_width_mm=0.3")
+    job = load_job(folder)
+    config = colors_config(job["stages"]["colors"])
+    assert config == b"gap_width_mm: 0.3\nthin_lines: gap\n"
+    resolved = resolve_color_config({}, _written(tmp_path, config), load_rules(),
+                                    load_printer(COLORS_PRINTER))
+    assert resolved.settings["thin_lines"] == "gap"
+    assert resolved.settings["gap_width_mm"] == 0.3
+    assert resolved.sources["gap_width_mm"] == "config"
+
+
+def _written(tmp_path, data):
+    path = tmp_path / "colors-config.yaml"
+    path.write_bytes(data)
+    return path
 
 
 def test_the_colors_stage_writes_the_line_settings_into_its_config(tmp_path):

@@ -20,12 +20,15 @@ from tdmg.color_config import (
     check_extraction_indices,
     check_line_width_setting,
     check_outline_width_setting,
+    cuts_gaps,
     edge_sigma_px,
+    finds_lines,
     merge_problem,
     palette_cap,
     record_setting_keys,
     recorded_settings,
     resolve_color_config,
+    unused_line_keys,
     widens,
 )
 from tdmg.paths import PROFILES_DIR
@@ -38,11 +41,12 @@ NO_FLAGS = {"colors": None, "edges": None, "base": None}
 # The Task 7b, 7e-b and widen-lines keys at their defaults (settings as resolved, as
 # recorded, and their sources).
 NEW = {"extract": 6, "outlines": "drop", "outline_color": "auto", "merge": (),
-       "outline_width_mm": 0.5, "thin_lines": "remove", "line_width_mm": 0.41}
+       "outline_width_mm": 0.5, "thin_lines": "remove", "line_width_mm": 0.41,
+       "gap_width_mm": 0.41}
 NEW_PLAIN = {**NEW, "merge": []}
 NEW_SOURCES = {"extract": "rule", "outlines": "default", "outline_color": "default",
                "merge": "default", "outline_width_mm": "rule", "thin_lines": "default",
-               "line_width_mm": "rule"}
+               "line_width_mm": "rule", "gap_width_mm": "rule"}
 
 
 def _resolve(flags=None, path=None, printer=A1):
@@ -342,7 +346,7 @@ def test_resolved_config_copies_its_inputs():
 def test_keys_come_from_the_model():
     assert KEYS == tuple(ColorConfig.model_fields) == (
         "colors", "extract", "edges", "base", "outlines", "outline_color", "merge",
-        "outline_width_mm", "thin_lines", "line_width_mm")
+        "outline_width_mm", "thin_lines", "line_width_mm", "gap_width_mm")
 
 
 def test_a_missing_rule_is_a_clear_error():
@@ -385,12 +389,13 @@ def test_a_bad_extract_rule_value_is_refused():
 def test_new_keys_precedence_flag_over_file_over_default(tmp_path):
     path = _config(tmp_path, "extract: 7\noutlines: keep\noutline_color: none\n"
                              "merge: [[5, 1], [6, 1]]\noutline_width_mm: 0.5\n"
-                             "thin_lines: widen\nline_width_mm: 0.45\n")
+                             "thin_lines: widen\nline_width_mm: 0.45\n"
+                             "gap_width_mm: 0.3\n")
     r = _resolve(path=path)
     assert (r.settings["extract"], r.settings["outlines"], r.settings["outline_color"],
             r.settings["merge"], r.settings["outline_width_mm"], r.settings["thin_lines"],
-            r.settings["line_width_mm"]) == (
-        7, "keep", "none", ((5, 1), (6, 1)), 0.5, "widen", 0.45)
+            r.settings["line_width_mm"], r.settings["gap_width_mm"]) == (
+        7, "keep", "none", ((5, 1), (6, 1)), 0.5, "widen", 0.45, 0.3)
     assert {k: r.sources[k] for k in NEW} == {k: "config" for k in NEW}
     r = _resolve({"extract": 8, "outlines": "drop"}, path)
     assert (r.settings["extract"], r.settings["outlines"]) == (8, "drop")
@@ -696,19 +701,27 @@ def test_an_unknown_thin_lines_value_is_refused(tmp_path, text):
         _resolve(path=_config(tmp_path, f"thin_lines: {text}\n"))
 
 
+# The keys each mode's records hold, besides the eight from before the line step:
+# remove (or absent) none, widen thin_lines and line_width_mm (as before gap existed, so a
+# widen record is byte-identical), gap thin_lines and gap_width_mm
+# (docs/plans/2026-11-23-gap-lines.md, Task 1).
+BEFORE_LINES = ["colors", "extract", "edges", "base", "outlines", "outline_color", "merge",
+                "outline_width_mm"]
+MODE_KEYS = {"remove": [], "widen": ["thin_lines", "line_width_mm"],
+             "gap": ["thin_lines", "gap_width_mm"]}
+
+
 def test_recorded_settings_drop_the_line_keys_under_remove():
     rec = _resolve().as_record()
     settings, sources = recorded_settings(rec["settings"], rec["sources"])
-    assert settings == {k: v for k, v in rec["settings"].items()
-                        if k not in ("thin_lines", "line_width_mm")}
-    assert sources == {k: v for k, v in rec["sources"].items()
-                       if k not in ("thin_lines", "line_width_mm")}
+    line_keys = ("thin_lines", "line_width_mm", "gap_width_mm")
+    assert settings == {k: v for k, v in rec["settings"].items() if k not in line_keys}
+    assert sources == {k: v for k, v in rec["sources"].items() if k not in line_keys}
     # The record keys are those from before the setting existed, in the same order.
-    assert list(settings) == list(sources) == [
-        "colors", "extract", "edges", "base", "outlines", "outline_color", "merge",
-        "outline_width_mm"]
+    assert list(settings) == list(sources) == BEFORE_LINES
     # The inputs are not changed.
     assert "thin_lines" in rec["settings"] and "line_width_mm" in rec["sources"]
+    assert "gap_width_mm" in rec["settings"] and "gap_width_mm" in rec["sources"]
     # Absent means remove: settings without the keys pass through unchanged.
     assert recorded_settings(settings, sources) == (settings, sources)
 
@@ -716,24 +729,127 @@ def test_recorded_settings_drop_the_line_keys_under_remove():
 def test_recorded_settings_keep_the_line_keys_under_widen(tmp_path):
     rec = _resolve(path=_config(tmp_path, "thin_lines: widen\n")).as_record()
     settings, sources = recorded_settings(rec["settings"], rec["sources"])
-    assert settings == rec["settings"] and sources == rec["sources"]
+    assert settings == {k: v for k, v in rec["settings"].items() if k != "gap_width_mm"}
+    assert sources == {k: v for k, v in rec["sources"].items() if k != "gap_width_mm"}
     assert settings["thin_lines"] == "widen" and settings["line_width_mm"] == 0.41
+    # The widen record's keys, in order, are those from before gap existed.
+    assert list(settings) == list(sources) == BEFORE_LINES + MODE_KEYS["widen"]
+
+
+def test_recorded_settings_keep_the_gap_keys_under_gap(tmp_path):
+    rec = _resolve(path=_config(tmp_path, "thin_lines: gap\n")).as_record()
+    settings, sources = recorded_settings(rec["settings"], rec["sources"])
+    assert list(settings) == list(sources) == BEFORE_LINES + MODE_KEYS["gap"]
+    assert settings["thin_lines"] == "gap" and settings["gap_width_mm"] == 0.41
+    assert sources["thin_lines"] == "config" and sources["gap_width_mm"] == "rule"
+
+
+@pytest.mark.parametrize("mode", ["remove", "widen", "gap"])
+def test_record_setting_keys_follow_the_mode(mode):
+    want = tuple(BEFORE_LINES + MODE_KEYS[mode])
+    assert record_setting_keys({"thin_lines": mode}) == want
+    assert record_setting_keys({}) == REMOVE_SETTING_KEYS == tuple(BEFORE_LINES)
+    assert record_setting_keys(None) == REMOVE_SETTING_KEYS
+    rec = _resolve(flags={"thin_lines": mode}).as_record()
+    assert tuple(recorded_settings(rec["settings"], rec["sources"])[0]) == want
 
 
 @pytest.mark.parametrize("settings, want", [
     ({"thin_lines": "widen"}, True), ({"thin_lines": "remove"}, False), ({}, False),
     ({"thin_lines": "Widen"}, False), (None, False), ([("thin_lines", "widen")], False),
+    ({"thin_lines": "gap"}, False),
 ])
 def test_widens_is_the_one_predicate(settings, want):
     assert widens(settings) is want
 
 
-def test_record_setting_keys_follow_widens():
-    assert record_setting_keys({"thin_lines": "widen"}) == KEYS
-    assert record_setting_keys({}) == REMOVE_SETTING_KEYS
-    assert record_setting_keys({"thin_lines": "remove"}) == REMOVE_SETTING_KEYS
-    assert REMOVE_SETTING_KEYS == tuple(k for k in KEYS
-                                        if k not in ("thin_lines", "line_width_mm"))
+@pytest.mark.parametrize("settings, gap, find", [
+    ({"thin_lines": "gap"}, True, True), ({"thin_lines": "widen"}, False, True),
+    ({"thin_lines": "remove"}, False, False), ({}, False, False), (None, False, False),
+    ({"thin_lines": "Gap"}, False, False), ([("thin_lines", "gap")], False, False),
+])
+def test_cuts_gaps_and_finds_lines(settings, gap, find):
+    assert cuts_gaps(settings) is gap
+    assert finds_lines(settings) is find
+
+
+# ---- gap lines (docs/plans/2026-11-23-gap-lines.md, Task 1) -------------------------------
+
+def test_gap_resolves_the_gap_width_from_its_rule(tmp_path):
+    r = _resolve(path=_config(tmp_path, "thin_lines: gap\n"))
+    assert r.settings["thin_lines"] == "gap" and r.sources["thin_lines"] == "config"
+    assert r.settings["gap_width_mm"] == RULES["color.lines.gap_width"].default == 0.41
+    assert r.sources["gap_width_mm"] == "rule"
+    rules = copy.deepcopy(RULES)
+    rid = "color.lines.gap_width"
+    rules[rid] = rules[rid].model_copy(update={"default": 0.5})
+    gap = {**NO_FLAGS, "thin_lines": "gap"}
+    assert resolve_color_config(gap, None, rules, A1).settings["gap_width_mm"] == 0.5
+
+
+@pytest.mark.parametrize("text, value", [("0.41", 0.41), ("0.3", 0.3), ("1", 1.0),
+                                         ("0.4", 0.4)])
+def test_a_gap_width_above_0_is_accepted_under_gap(tmp_path, text, value):
+    # Not compared with the opening (flat.sliver.opening_width, 0.4 mm): a groove holds no
+    # plastic, so cleanup's thinnest-printable-strip floor does not apply to it.
+    r = _resolve(path=_config(tmp_path, f"thin_lines: gap\ngap_width_mm: {text}\n"))
+    assert r.settings["gap_width_mm"] == value
+    assert type(r.settings["gap_width_mm"]) is float
+    assert r.sources["gap_width_mm"] == "config"
+
+
+@pytest.mark.parametrize("text", ["0", "-1", ".nan", ".inf", "true", "'0.41'", "[0.41]"])
+@pytest.mark.parametrize("mode", ["gap", "widen", "remove"])
+def test_a_gap_width_that_is_not_a_finite_number_above_0_is_refused(tmp_path, text, mode):
+    # Its form is checked in every mode, as line_width_mm's is; the message names the key
+    # and the rule that gives its default.
+    with pytest.raises(ColorConfigError,
+                       match=r"gap_width_mm must be a finite number of mm above 0 "
+                             r"\(default: the rule color.lines.gap_width\)"):
+        _resolve(path=_config(tmp_path, f"thin_lines: {mode}\ngap_width_mm: {text}\n"))
+
+
+@pytest.mark.parametrize("mode", ["remove", "widen"])
+def test_a_gap_width_outside_gap_is_unused_and_not_recorded(tmp_path, mode):
+    # As line_width_mm under remove: accepted in its form, unused, left out of the record.
+    r = _resolve(path=_config(tmp_path, f"thin_lines: {mode}\ngap_width_mm: 0.3\n"))
+    assert r.settings["gap_width_mm"] == 0.3
+    rec = r.as_record()
+    settings, sources = recorded_settings(rec["settings"], rec["sources"])
+    assert "gap_width_mm" not in settings and "gap_width_mm" not in sources
+    plain = _resolve(path=_config(tmp_path, f"thin_lines: {mode}\n", "plain.yaml")).as_record()
+    assert settings == recorded_settings(plain["settings"], plain["sources"])[0]
+
+
+def test_gap_does_not_compare_the_unused_line_width_with_the_opening(tmp_path):
+    # line_width_mm is unused under gap, as under remove: not compared with the opening.
+    r = _resolve(path=_config(tmp_path, "thin_lines: gap\nline_width_mm: 0.3\n"))
+    rec = r.as_record()
+    settings, _ = recorded_settings(rec["settings"], rec["sources"])
+    assert "line_width_mm" not in settings
+    rules = _rules_with_opening(0.45)          # the line width default 0.41 is below it
+    gap = {**NO_FLAGS, "thin_lines": "gap"}
+    assert resolve_color_config(gap, None, rules, A1).settings["gap_width_mm"] == 0.41
+
+
+def test_a_gap_width_rule_in_another_unit_or_missing_is_refused():
+    rid = "color.lines.gap_width"
+    rules = copy.deepcopy(RULES)
+    rules[rid] = rules[rid].model_copy(update={"unit": "px"})
+    with pytest.raises(ColorConfigError, match="color.lines.gap_width must be in 'mm'"):
+        resolve_color_config(NO_FLAGS, None, rules, A1)
+    rules = {k: v for k, v in RULES.items() if k != rid}
+    with pytest.raises(ColorConfigError, match="gap_width_mm needs rule color.lines.gap_width"):
+        resolve_color_config(NO_FLAGS, None, rules, A1)
+    rules = copy.deepcopy(RULES)
+    rules[rid] = rules[rid].model_copy(update={"default": 0})
+    with pytest.raises(ColorConfigError, match="rule color.lines.gap_width: gap_width_mm"):
+        resolve_color_config(NO_FLAGS, None, rules, A1)
+
+
+def test_thin_lines_names_the_three_modes(tmp_path):
+    with pytest.raises(ColorConfigError, match="thin_lines must be remove, widen or gap"):
+        _resolve(path=_config(tmp_path, "thin_lines: groove\n"))
 
 
 @pytest.mark.parametrize("value", [0.5, 1, np.float64(0.5), np.float32(0.5), True, "0.5",
@@ -745,3 +861,22 @@ def test_the_two_width_checks_take_the_same_numbers(value):
         except ColorConfigError as e:
             return "refused: " + str(e).split(" must be")[1]
     assert outcome(check_outline_width_setting) == outcome(check_line_width_setting)
+
+
+@pytest.mark.parametrize("given, mode, unused", [
+    ({"gap_width_mm"}, "remove", ["gap_width_mm"]),
+    ({"gap_width_mm"}, "widen", ["gap_width_mm"]),
+    ({"gap_width_mm"}, "gap", []),
+    ({"line_width_mm"}, "remove", ["line_width_mm"]),
+    ({"line_width_mm"}, "gap", ["line_width_mm"]),
+    ({"line_width_mm"}, "widen", []),
+    ({"line_width_mm", "gap_width_mm", "edges"}, "remove", ["line_width_mm", "gap_width_mm"]),
+    (set(), "remove", []),
+])
+def test_unused_line_keys_name_a_width_its_mode_does_not_use(given, mode, unused):
+    # Quality review of gap Tasks 1-2, M6: a notice, the record is unchanged.
+    notes = unused_line_keys(given, {"thin_lines": mode})
+    assert [n.split(" ")[1] for n in notes] == unused
+    for n in notes:
+        assert n.startswith("note: ") and "unused" in n and "not recorded" in n
+    assert unused_line_keys(given, {}) == unused_line_keys(given, {"thin_lines": "remove"})

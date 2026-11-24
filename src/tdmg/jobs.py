@@ -353,7 +353,8 @@ def _named(check, name: str):
 # hold machine paths (--slicer-dir, --prusaslicer-dir, --out and the input folders, which
 # the job runner supplies), --config (colors' file keys are parameters here) and flat's
 # --smooth-px under --colors (the stage refuses any value).
-REAL_COLOR_KEYS = ("outline_width_mm", "line_width_mm")   # tdmg.color_config's float keys
+REAL_COLOR_KEYS = ("outline_width_mm", "line_width_mm",   # tdmg.color_config's float keys
+                   "gap_width_mm")
 STAGE_FIELDS: dict[str, dict[str, Field]] = {
     "select": {                                   # tdmg select
         "instructions": Field(_text),
@@ -385,11 +386,12 @@ STAGE_FIELDS: dict[str, dict[str, Field]] = {
         "face": Field(_choice(tuple(FACE_CHOICES))),
     },
 }
-# Parameters added after jobs were written (docs/plans/2026-11-19-widen-lines.md, Task 2).
+# Parameters added after jobs were written (docs/plans/2026-11-19-widen-lines.md, Task 2;
+# gap_width_mm: docs/plans/2026-11-23-gap-lines.md, Task 1).
 # A job.yaml from before them (as prints/roadie-drop's) lacks them; each reads as null (not
 # given, the command's default: thin_lines remove), and dump_job then writes it. Every
 # other parameter must be present.
-ADDED_FIELDS = {"colors": ("thin_lines", "line_width_mm")}
+ADDED_FIELDS = {"colors": ("thin_lines", "line_width_mm", "gap_width_mm")}
 # tdmg slice refuses --face for a single-color folder, so a single-color recipe's slice
 # stage has no face. A recipe is multicolor when it has a colors stage.
 SINGLE_COLOR_SLICE_SKIPS = ("face",)

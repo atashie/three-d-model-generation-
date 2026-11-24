@@ -363,6 +363,7 @@ def test_sizes_are_written_as_floats(tmp_path, image):
 
 REAL_PARAMS = [("select", "tolerance"), ("colors", "width_mm"),
                ("colors", "outline_width_mm"), ("colors", "line_width_mm"),
+               ("colors", "gap_width_mm"),
                ("colored_flat", "thickness_mm"),
                ("colored_flat", "width_mm"), ("slice", "timeout_s")]
 
@@ -1024,7 +1025,7 @@ def test_a_job_written_before_the_line_settings_still_loads(base):
     # A job.yaml from before thin_lines and line_width_mm existed (prints/roadie-drop's)
     # has neither key: each reads as null (not given), so thin_lines is remove.
     old = dump_job(base).decode()
-    for key in ("thin_lines", "line_width_mm"):
+    for key in ("thin_lines", "line_width_mm", "gap_width_mm"):
         line = f"    {key}: null\n"
         assert old.count(line) == 1
         old = old.replace(line, "")
@@ -1033,12 +1034,34 @@ def test_a_job_written_before_the_line_settings_still_loads(base):
     assert dump_job(job) == dump_job(base)      # written back with both keys
 
 
+def test_a_job_written_before_the_gap_setting_still_loads(base):
+    # docs/plans/2026-11-23-gap-lines.md, Task 1: a job.yaml from the widen version has
+    # thin_lines and line_width_mm but no gap_width_mm, which reads as null (not given).
+    widen = _set(_set(base, "stages.colors.thin_lines", "widen"),
+                 "stages.colors.line_width_mm", 0.41)
+    old = dump_job(widen).decode()
+    line = "    gap_width_mm: null\n"
+    assert old.count(line) == 1
+    job = parse_job(old.replace(line, "").encode())
+    assert job == widen and job["stages"]["colors"]["gap_width_mm"] is None
+    assert dump_job(job) == dump_job(widen)
+
+
+def test_colors_has_the_gap_setting(base):
+    assert base["stages"]["colors"]["gap_width_mm"] is None
+    assert STAGE_FIELDS["colors"]["gap_width_mm"].real
+    validate_job(_set(_set(base, "stages.colors.thin_lines", "gap"),
+                      "stages.colors.gap_width_mm", 0.3))
+
+
 def test_the_library_job_yaml_still_loads():
     path = Path(__file__).resolve().parents[1] / "prints" / "roadie-drop" / JOB_FILE
     data = path.read_bytes()
     assert b" thin_lines:" not in data and b" line_width_mm:" not in data
+    assert b" gap_width_mm:" not in data
     colors = parse_job(data)["stages"]["colors"]
     assert colors["thin_lines"] is None and colors["line_width_mm"] is None
+    assert colors["gap_width_mm"] is None
 
 
 @pytest.mark.parametrize(("key", "value", "match"), [
@@ -1046,6 +1069,11 @@ def test_the_library_job_yaml_still_loads():
     ("thin_lines", "keep", "thin_lines"),
     ("line_width_mm", "0.5", "line_width_mm"),
     ("line_width_mm", 0, "line_width_mm"),
+    ("gap_width_mm", "0.41", "gap_width_mm"),
+    ("gap_width_mm", 0, "gap_width_mm"),
+    ("gap_width_mm", -1.0, "gap_width_mm"),
+    ("gap_width_mm", True, "gap_width_mm"),
+    ("thin_lines", "Gap", "thin_lines"),
 ])
 def test_bad_line_settings_are_refused(base, key, value, match):
     with pytest.raises(JobError, match=match):

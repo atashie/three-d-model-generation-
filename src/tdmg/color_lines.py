@@ -70,6 +70,10 @@ pieces is joined by a spanning tree) is smoothed (smooth_px, the rule
 color.lines.ridge_smooth), then every fine pixel of the host within half the drawn width
 of the smoothed ridge takes the line's color. paint_lines does the same and also returns
 how many fine pixels each line changed (and, if asked, which line painted each pixel).
+
+cut_lines (`thin_lines: gap`, docs/plans/2026-11-23-gap-lines.md, Task 2) cuts the same
+lines out instead: every fine pixel within half the groove width of the smoothed ridge (the
+same discs) takes a gap label, whatever its color, except outside the model.
 """
 
 from __future__ import annotations
@@ -98,6 +102,10 @@ from tdmg.smoothing import SmoothingError, check_supersample
 
 # The method's version, recorded in colors.json's methods.lines (Task 5).
 LINES_METHOD = "inside-one-color-lines/2"
+# Under thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 2): the same find_lines,
+# with the lines cut as grooves (cut_lines) instead of drawn; recorded as methods.lines and
+# the gap lines block's method, so a gap record is never read as a widen one.
+GAPS_METHOD = "inside-one-color-gaps/1"
 # The opening that separates areas from lines is this many line widths wide (design item 2).
 BODY_WIDTHS = 2
 # The ring is a dilation by a square this many pixels across: 2 px around the candidate.
@@ -787,6 +795,29 @@ def draw_lines(fine: np.ndarray, supersample: int, lines, width_px: float, *,
     return paint_lines(fine, supersample, lines, width_px, smooth_px=smooth_px)[0]
 
 
+def _checked_map(fine, supersample, width_px, smooth_px) -> tuple[int, float, float]:
+    """paint_lines' and cut_lines' checks of the map and the numbers (paint_lines'
+    docstring): (supersample, radius = width_px / 2, smooth_px). ColorError otherwise."""
+    if not isinstance(fine, np.ndarray) or fine.ndim != 2 or not fine.size:
+        raise ColorError(f"fine must be a non-empty 2-D array, got "
+                         f"{getattr(fine, 'shape', type(fine).__name__)}")
+    if fine.dtype == np.bool_ or not np.issubdtype(fine.dtype, np.integer):
+        raise ColorError(f"fine must be an integer label map, got {fine.dtype}")
+    try:
+        s = check_supersample(supersample)
+    except SmoothingError as exc:
+        raise ColorError(str(exc)) from exc
+    if fine.shape[0] % s or fine.shape[1] % s:
+        raise ColorError(f"fine's shape {fine.shape} must be a multiple of the supersample "
+                         f"{s}")
+    radius = finite_positive("width_px", width_px) / 2
+    smooth = finite_positive("smooth_px", smooth_px)
+    if 2 * (2 * s * _max_den(smooth) * (radius + 3)) ** 2 >= 2.0 ** 53:
+        raise ColorError(f"width_px {width_px} is too large for exact tests at supersample "
+                         f"{s}")
+    return s, radius, smooth
+
+
 def paint_lines(fine: np.ndarray, supersample: int, lines, width_px: float, *,
                 smooth_px: float, owners: bool = False):
     """The fine map with the lines drawn at width_px (design item 4), and how many fine
@@ -841,23 +872,7 @@ def paint_lines(fine: np.ndarray, supersample: int, lines, width_px: float, *,
     platform's float summation order. Returns a new array of fine's dtype and shape (not
     read-only, even if fine is); fine is never changed.
     """
-    if not isinstance(fine, np.ndarray) or fine.ndim != 2 or not fine.size:
-        raise ColorError(f"fine must be a non-empty 2-D array, got "
-                         f"{getattr(fine, 'shape', type(fine).__name__)}")
-    if fine.dtype == np.bool_ or not np.issubdtype(fine.dtype, np.integer):
-        raise ColorError(f"fine must be an integer label map, got {fine.dtype}")
-    try:
-        s = check_supersample(supersample)
-    except SmoothingError as exc:
-        raise ColorError(str(exc)) from exc
-    if fine.shape[0] % s or fine.shape[1] % s:
-        raise ColorError(f"fine's shape {fine.shape} must be a multiple of the supersample "
-                         f"{s}")
-    radius = finite_positive("width_px", width_px) / 2
-    smooth = finite_positive("smooth_px", smooth_px)
-    if 2 * (2 * s * _max_den(smooth) * (radius + 3)) ** 2 >= 2.0 ** 53:
-        raise ColorError(f"width_px {width_px} is too large for exact tests at supersample "
-                         f"{s}")
+    s, radius, smooth = _checked_map(fine, supersample, width_px, smooth_px)
     rows, cols = 2 * (fine.shape[0] // s), 2 * (fine.shape[1] // s)
     todo = []
     for item in lines:
@@ -867,20 +882,65 @@ def paint_lines(fine: np.ndarray, supersample: int, lines, width_px: float, *,
         color = _check_label("color_final", item[0], fine.dtype)
         host = _check_label("host_final", item[1], fine.dtype)
         todo.append((color, host, _check_ridge(item[2], rows, cols)))
+    jobs = [(pts, color, None if color == host else (lambda v, h=host: v == h))
+            for color, host, pts in todo]
+    return _fill(fine, s, radius, smooth, jobs, owners)
+
+
+def _fill(fine: np.ndarray, s: int, radius: float, smooth: float, jobs, owners: bool):
+    """paint_lines' and cut_lines' common step, on checked arguments: for each job
+    (ridge points, label, which), in order, the fine pixels of the line's discs (joined
+    and smoothed ridge, _disc_pixels) for which which(their labels) is true take label;
+    which None skips the line (it changes nothing). Returns (map, counts) or, with
+    owners, (map, counts, owner), as paint_lines documents; fine is never changed."""
     out = np.array(fine, copy=True, order="C")
     flat = out.reshape(-1)                   # a view: out is C-contiguous
     counts = []
     owner = np.full(out.size, -1, np.int64) if owners else None
-    for k, (color, host, pts) in enumerate(todo):
-        if color == host:
+    for k, (pts, label, which) in enumerate(jobs):
+        if which is None:
             counts.append(0)
             continue
         idx = _disc_pixels(*_smoothed(_bridged(pts), smooth), s, radius, out.shape)
-        idx = idx[flat[idx] == host]
-        flat[idx] = color
+        idx = idx[which(flat[idx])]
+        flat[idx] = label
         if owner is not None:
             owner[idx] = k
         counts.append(len(idx))
     if owner is not None:
         return out, tuple(counts), owner.reshape(out.shape)
     return out, tuple(counts)
+
+
+def cut_lines(fine: np.ndarray, supersample: int, ridges, width_px: float, *,
+              smooth_px: float, gap_label: int, owners: bool = False):
+    """The fine map with the lines cut out as grooves of width_px (`thin_lines: gap`,
+    docs/plans/2026-11-23-gap-lines-design.md, item 4), and how many fine pixels each line
+    changed (in the given order; 0 for one that changed none): (map, counts). With owners,
+    also the map of which line cut each pixel, as paint_lines gives it: (map, counts,
+    owner).
+
+    fine, supersample, width_px and smooth_px are as for paint_lines; ridges: an iterable
+    of Line.ridge values (half pixels, as paint_lines' lines take them). gap_label: the
+    label a cut pixel takes, an integer from 0 to fine's dtype's maximum that no pixel of
+    fine holds (outside the map's palette; ColorError otherwise). Every argument is
+    checked before anything is cut.
+
+    Each ridge is joined and smoothed as paint_lines does (steps 0 and 1); then every fine
+    pixel whose centre is within width_px / 2 of a smoothed point (the same discs as
+    paint_lines, _disc_pixels) becomes gap_label, whatever its label, except a pixel
+    outside the model (a negative label, OUTSIDE), which is left as it is. A pixel an
+    earlier line cut is not counted again. So on a
+    map of one color the cut pixels are exactly the pixels paint_lines paints. Returns a
+    new array of fine's dtype and shape; fine is never changed.
+    """
+    s, radius, smooth = _checked_map(fine, supersample, width_px, smooth_px)
+    gap = _check_label("gap_label", gap_label, fine.dtype)
+    rows, cols = 2 * (fine.shape[0] // s), 2 * (fine.shape[1] // s)
+    todo = [_check_ridge(ridge, rows, cols) for ridge in ridges]
+    if (fine == gap).any():
+        raise ColorError(f"gap_label {gap} is already a label of the map; give a label "
+                         "outside its palette")
+    # A pixel an earlier line cut holds gap already and is not counted again.
+    jobs = [(pts, gap, lambda v: (v != gap) & (v >= 0)) for pts in todo]
+    return _fill(fine, s, radius, smooth, jobs, owners)

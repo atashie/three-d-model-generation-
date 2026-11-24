@@ -35,6 +35,7 @@ from tdmg.calibration_strip import (
     make_strips,
 )
 from tdmg.calibration_strip import RECORD_NAME as STRIP_RECORD
+from tdmg.color_config import ColorConfigError, read_config, unused_line_keys
 from tdmg.color_outline import THIN_SHARE_RULE
 from tdmg.color_slicing import (
     DEFAULT_FACE,
@@ -52,6 +53,7 @@ from tdmg.colors import (
     ColorsError,
     extracted_text,
     lines_legend,
+    lines_notice,
     make_colors,
 )
 from tdmg.flat import FlatError, make_flat
@@ -63,6 +65,7 @@ from tdmg.job_runner import (
     run_job,
     set_parameters,
     status_lines,
+    unused_line_notes,
     yaml_value,
 )
 from tdmg.jobs import (
@@ -779,13 +782,16 @@ def colors(
         "--outlines", help="drop (default) or keep the cartoon outline.")] = None,
     config: Annotated[Path | None, typer.Option(
         "--config", help="YAML file with colors, extract, edges, base, outlines, "
-                         "outline_color, merge, outline_width_mm, thin_lines and "
-                         "line_width_mm; flags override it. outline_color, merge (by "
-                         "extraction index), outline_width_mm (the kept outline's width; "
-                         "default the rule color.outline.keep_width), thin_lines (remove, "
-                         "the default, or widen: draw thin lines inside one color at "
-                         "line_width_mm) and line_width_mm (default the rule "
-                         "color.lines.width) are set in this file only.")
+                         "outline_color, merge, outline_width_mm, thin_lines, "
+                         "line_width_mm and gap_width_mm; flags override it. "
+                         "outline_color, merge (by extraction index), outline_width_mm "
+                         "(the kept outline's width; default the rule "
+                         "color.outline.keep_width), thin_lines (remove, the default, or "
+                         "widen: draw thin lines inside one color at line_width_mm, or "
+                         "gap: cut them as empty grooves gap_width_mm wide), "
+                         "line_width_mm (default the rule color.lines.width) and "
+                         "gap_width_mm (default the rule color.lines.gap_width) are set in "
+                         "this file only.")
     ] = None,
 ) -> None:
     """Suggest a palette for a selection: write labels.png, regions.png and colors.json.
@@ -813,6 +819,13 @@ def colors(
         raise typer.Exit(2) from None
     for line in _colors_lines(rec):
         typer.echo(line)
+    if config is not None:           # the widths are config-file keys only
+        try:
+            given = read_config(config)[0]
+        except ColorConfigError:     # make_colors has read it already; not expected
+            given = {}
+        for note in unused_line_keys(given, rec["settings"]["settings"]):
+            typer.echo(note)
     for name in rec["outputs"]:
         note = (" - open regions.png to check the colors before building geometry"
                 if name == "regions.png" else "")
@@ -865,8 +878,11 @@ def _colors_lines(rec: dict) -> list[str]:
                      "remove it entirely; it is still in labels.png")
     lines.append(f"cleanup changed {rec['cleanup']['pixels_changed']} px in "
                  f"{rec['cleanup']['passes']} passes")
-    if "lines" in rec:                 # thin_lines widen only
+    if "lines" in rec:                 # thin_lines widen or gap only
         lines.append(lines_legend(rec["lines"]))
+        notice = lines_notice(rec["lines"])     # gap with no line found
+        if notice is not None:
+            lines.append(f"warning: {notice}")
     lines.append(f"colors_id {rec['colors_id']}")
     return lines
 
@@ -1129,6 +1145,8 @@ def job_run(
         text = {"ran": "ran", "kept": "done, not run again", "waits": "waits",
                 "failed": "failed"}[ev.action]
         typer.echo(f"{ev.stage}: {text}" + (f": {ev.message}" if ev.message else ""))
+    for note in unused_line_notes(folder):
+        typer.echo(note)
     _status_output(status)
     if any(ev.action == "failed" for ev in events):
         raise typer.Exit(2)
