@@ -16,7 +16,12 @@ tdmg.colorslice/1) last. It prints nothing.
    any output it lists missing (FileNotFoundError: "missing"), or with a SHA-256 that is not
    the record's (the STLs, model.3mf, palette.json, top.png and parts.png); a palette.json
    that does not describe the record's AMS shells; a lines block (thin_lines widen) made
-   before F3.line_coverage or malformed (centre_lines_of); shells rebuilt from the AMS STLs
+   before F3.line_coverage or malformed (centre_lines_of); a gap block (thin_lines gap,
+   mode "gap") without this version's centre lines or malformed (grooves_of); grooves
+   that disagree with the bodies: bodies that leave the top skin open with no groove
+   recorded, or grooves recorded on bodies that leave none open (check_grooves_recorded,
+   open_skin_area; Codex review of gap lines, finding 1); shells
+   rebuilt from the AMS STLs
    that do not PASS export_3mf_check against model.3mf; and everything tdmg.slicing refuses
    (output folder, slicers, profiles, timeout).
 2. The colored record's own checks are not a refusal: as tdmg.slicing.make_slice does
@@ -52,7 +57,9 @@ tdmg.colorslice/1) last. It prints nothing.
    (the record's required_checks minus the glue-only ones, F6.slicer and
    F3.thin_regions), F2.orca_input_matches_bodies, color_gcode.required_check_ids (with
    F3.line_coverage when colored.json records drawn lines: centre_lines_of, turned for
-   face down by turned_lines), R1's four slicer F6 checks and F6.portability. Per glue
+   face down by turned_lines; and F3.gap_open when it records grooves: grooves_of, turned
+   by turned_grooves, whose lines F3.line_coverage never measures), R1's four slicer F6
+   checks and F6.portability. Per glue
    plate, GLUE_REQUIRED_CHECKS and the record's required glue-only checks (F4.glue_fit,
    F4.glue_partition). The glue route
    is printable only when every glue plate is PRINTABLE (glue_route). A FAIL
@@ -82,6 +89,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import shapely
 import trimesh
 
 from tdmg import __version__
@@ -93,11 +101,14 @@ from tdmg.color_gcode import (
     COLOR_TIME,
     COLOR_WASTE,
     CentreLine,
+    GrooveLine,
+    Grooves,
     color_slice_checks,
     f3_warning_ids,
     per_tool_id,
     required_check_ids,
 )
+from tdmg.color_geometry import snap_move_mm, vertex_dist
 from tdmg.colored_flat import (
     ALGORITHM as COLORFLAT_ALGORITHM,
 )
@@ -111,7 +122,7 @@ from tdmg.colored_flat import (
 )
 from tdmg.colored_flat import RECORD_NAME as COLORED_RECORD
 from tdmg.colored_flat import RECORD_SCHEMA as COLORFLAT_SCHEMA
-from tdmg.flat import STL_COORD_RTOL
+from tdmg.flat import QUAD_SEGS, STL_COORD_RTOL
 from tdmg.flat import _body_count as body_count
 from tdmg.orca_input import ENCODING as ORCA_ENCODING
 from tdmg.orca_input import ORCA_INPUT_NAME, filament_map, turn_over, write_orca_input
@@ -127,7 +138,7 @@ from tdmg.portability import (
     run_portability,
     size_tolerance_mm,
 )
-from tdmg.printed import CONNECTIVITY, COVERAGE
+from tdmg.printed import CONNECTIVITY, COVERAGE, model_section
 from tdmg.records import (
     RecordError,
     canonical_json,
@@ -183,6 +194,11 @@ COLOR_RECORD_SCHEMA = "tdmg.colorslice/1"
 # Not bumped for F3.line_coverage (widen lines, Task 5b): a plan without drawn lines gets
 # the same checks and the same record bytes (tdmg library verify roadie-drop: identical),
 # and a plan with them is told apart by its colored.json, whose hash is in the identity.
+# Nor for F3.gap_open (gap lines, Task 4), for the same reasons: a plan without grooves
+# gets the same checks and bytes, and a gap plan's colored.json (its lines block with
+# mode "gap") is in the identity. Nor for reading OrcaSlicer's "Bridge" feature
+# (tdmg.printed.MODEL_FEATURES, 2026-11-30): a G-code with it was refused (UNKNOWN)
+# before, so no G-code measured before reads differently now.
 COLORSLICE_ALGORITHM = "colorslice-2"
 FACES = ("up", "down")
 FACE_FOLDER = {"up": "face-up", "down": "face-down"}
@@ -619,7 +635,9 @@ def _number_pair(v) -> bool:
 def centre_lines_of(record: dict, shells: list[Shell]) -> list[CentreLine]:
     """The drawn lines' centre lines of colored.json (lines.centre_lines; widen lines,
     Task 5b), face up, for F3.line_coverage: [] when the record has no lines block (a
-    thin_lines remove plan, whose faces get no line check). SlicerError when the block
+    thin_lines remove plan, whose faces get no line check) and when its block is a gap
+    block (mode "gap": grooves hold no plastic to cover; grooves_of reads them for
+    F3.gap_open). SlicerError when the block
     is not this version's (no centre_method CENTRE_LINES_METHOD or no centre_lines: made
     before Task 5b) or is malformed: lines.drawn must be the number of rows; each row an
     item index (int, distinct), the palette index of an AMS body, its hex, points_mm a
@@ -628,8 +646,8 @@ def centre_lines_of(record: dict, shells: list[Shell]) -> list[CentreLine]:
     but well-formed row is not caught here; the rebuild compares the record (tdmg
     library verify, tdmg finish)."""
     block = record.get("lines")
-    if block is None:
-        return []
+    if block is None or (isinstance(block, dict) and block.get("mode") == "gap"):
+        return []           # grooves hold no plastic: grooves_of, F3.gap_open
     where = f"{COLORED_RECORD} lines"
     if (not isinstance(block, dict) or block.get("centre_method") != CENTRE_LINES_METHOD
             or "centre_lines" not in block):
@@ -671,12 +689,217 @@ def centre_lines_of(record: dict, shells: list[Shell]) -> list[CentreLine]:
     return out
 
 
+def grooves_of(record: dict, shells: list[Shell]) -> Grooves | None:
+    """The grooves of colored.json (lines.centre_lines under mode "gap"; thin_lines gap,
+    docs/plans/2026-11-23-gap-lines.md, Task 4), face up, for F3.gap_open: None when the
+    record has no gap block (and so no F3.gap_open). width_mm is the block's; skin_z is
+    (T - d, T) from the identity's thickness_mm and skin_mm, the grooves' depth face up.
+    SlicerError when the block is not this version's (no centre_method
+    CENTRE_LINES_METHOD) or is malformed: lines.cut must be the number of rows; width_mm
+    a finite number above 0; each row exactly edges, host, item and points_mm, with item
+    a distinct int, host a palette index of an AMS body, points_mm a non-empty list of
+    finite [x, y] and edges index pairs into it. The identity's skin_mm must be a finite number
+    above 0 and below its thickness_mm. A changed but well-formed row is not
+    caught here; the rebuild compares the record."""
+    block = record.get("lines")
+    if not isinstance(block, dict) or block.get("mode") != "gap":
+        return None
+    where = f"{COLORED_RECORD} lines"
+    if block.get("centre_method") != CENTRE_LINES_METHOD or "centre_lines" not in block:
+        raise SlicerError(f"{where}: made before F3.line_coverage (no centre lines of "
+                          f"method {CENTRE_LINES_METHOD}); run tdmg flat --colors again")
+    rows = block["centre_lines"]
+    if not isinstance(rows, list) or block.get("cut") != len(rows):
+        raise SlicerError(f"{where}.cut must be the number of centre_lines")
+    width = block.get("width_mm")
+    if (isinstance(width, bool) or not isinstance(width, (int, float))
+            or not math.isfinite(width) or width <= 0):
+        raise SlicerError(f"{where}.width_mm must be a finite number above 0")
+    indices = {s.index for s in shells}
+    out, items = [], set()
+    for k, row in enumerate(rows):
+        at = f"{where}.centre_lines[{k}]"
+        if not isinstance(row, dict) or sorted(row) != ["edges", "host", "item",
+                                                        "points_mm"]:
+            raise SlicerError(f"{at} must hold exactly edges, host, item, points_mm")
+        item = row["item"]
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0 or item in items:
+            raise SlicerError(f"{at}.item must be a distinct item index")
+        items.add(item)
+        host = row["host"]
+        if isinstance(host, bool) or not isinstance(host, int) or host not in indices:
+            raise SlicerError(f"{at}.host must be the palette index of an AMS body")
+        points = row["points_mm"]
+        if not (isinstance(points, list) and points and all(map(_number_pair, points))):
+            raise SlicerError(f"{at}.points_mm must be a non-empty list of finite [x, y]")
+        edges = row["edges"]
+        if not (isinstance(edges, list) and all(
+                isinstance(e, list) and len(e) == 2
+                and all(isinstance(i, int) and not isinstance(i, bool)
+                        and 0 <= i < len(points) for i in e) for e in edges)):
+            raise SlicerError(f"{at}.edges must be pairs of indices into points_mm")
+        out.append(GrooveLine(item, host, np.asarray(points, dtype=np.float64),
+                              np.asarray(edges, dtype=np.int64).reshape(-1, 2)))
+    t, d = _skin(record)
+    return Grooves(float(width), (t - d, t), tuple(out))
+
+
+def _skin(record: dict) -> tuple[float, float]:
+    """(T, d): the identity's thickness_mm and skin_mm (bound by colorflat_id), d being
+    the grooves' depth. SlicerError unless both are finite numbers with 0 < d < T."""
+    identity = record.get("identity")
+    params = identity.get("params") if isinstance(identity, dict) else None
+    params = params if isinstance(params, dict) else {}
+    t = params.get("thickness_mm")
+    skin = params.get("skin_mm")
+    d = skin.get("value") if isinstance(skin, dict) else None
+    if not (_finite_number(t) and _finite_number(d) and 0 < d < t):
+        raise SlicerError(f"{COLORED_RECORD} identity.params: skin_mm (the grooves' "
+                          f"depth) must be a finite number above 0 and below thickness_mm "
+                          f"(got skin_mm {d!r}, thickness_mm {t!r})")
+    return float(t), float(d)
+
+
+def _open_skin(record: dict, shells: list[Shell]):
+    """(open, full, skin): the top skin no body fills (open_skin_area) as a geometry, with
+    the model's outline and the skin's union of sections it is the difference of."""
+    t, d = _skin(record)
+    meshes = [_shell_mesh(s) for s in shells]
+    full = model_section(meshes[0], (t - d) / 2)
+    skin = shapely.union_all([model_section(m, t - d / 2) for m in meshes])
+    return shapely.difference(full, skin), full, skin
+
+
+def open_skin_area(record: dict, shells: list[Shell]) -> tuple[float, float]:
+    """The area of the top skin that no body fills, from the face-up bodies themselves
+    (Codex review of gap lines, finding 1), and its rounding bound: (area, bound).
+
+    The model's outline is the base body's section at (T - d) / 2, below the skin, where
+    the base is the whole outline; the skin's is the union of every body's section at
+    T - d / 2. Their difference is the grooves (thin_lines gap); for any other plan the
+    bodies fill the skin, and it is zero up to float64 overlay rounding: bound = the two
+    outlines' perimeters x tdmg.color_geometry.vertex_dist (ULPS x eps x the largest
+    coordinate), the derived tolerance F4.color_partition uses. The bodies are bound by
+    their STL hashes and F2.export_3mf_matches_bodies, and T and d by colorflat_id, so
+    a colored.json whose lines block was removed or emptied cannot hide its grooves."""
+    open_, full, skin = _open_skin(record, shells)
+    return float(open_.area), (full.length + skin.length) * vertex_dist([full, skin])
+
+
+def _shell_mesh(shell: Shell) -> trimesh.Trimesh:
+    """A shell's mesh as the G-code checks read it (float32 vertices, float64 math)."""
+    v = np.asarray(shell.vertices, dtype=np.float32).astype(np.float64)
+    return trimesh.Trimesh(v, np.asarray(shell.faces, dtype=np.int64), process=False)
+
+
+def check_grooves_recorded(record: dict, shells: list[Shell],
+                           grooves: Grooves | None) -> None:
+    """Refuse (SlicerError) a colored.json whose grooves disagree with its bodies
+    (open_skin_area): bodies that leave the skin open with no groove recorded (a lines
+    block removed, emptied or not a gap block: F3.gap_open would not run), grooves
+    recorded on bodies that leave none open, or (Codex review of gap lines, round 2) a
+    part of the open skin that no recorded groove reaches: a groove left out of the
+    record, which F3.gap_open would not check.
+
+    Every connected part of the open skin (face up, colored.json's frame, as the centre
+    lines) must lie within reach of the recorded centre lines, up to the rounding bound
+    of the part (its perimeter x vertex_dist, as for the whole). The reach is the cut's
+    own: tdmg.color_lines.cut_lines cuts the fine pixels whose centres are within half the
+    groove's width of the centre line, so a cut pixel lies within width_mm / 2 plus half a
+    fine pixel's diagonal (sqrt 2 / 2 x scale_mm_per_px / supersample) of it, and the
+    storage grid moves the cells by at most snap_move_mm(grid_mm). So a part of a
+    recorded groove is accounted for, a sliver at the outline included, and a groove
+    whose centre line is not recorded is not. The numbers are the record's: width_mm (the
+    lines block), scale_mm_per_px (its transform) and the identity's supersample and
+    grid_mm. The reach is buffered so that its polygon contains the round reach."""
+    area, bound = open_skin_area(record, shells)
+    recorded = grooves is not None and bool(grooves.lines)
+    if area > bound and not recorded:
+        raise SlicerError(
+            f"{COLORED_RECORD}: the bodies leave {area:.6g} mm^2 of the top skin open "
+            f"(grooves, thin_lines gap; rounding bound {bound:.3g} mm^2), but "
+            "colored.json records none (no lines block with mode gap and centre lines), "
+            "so F3.gap_open could not check them; run tdmg flat --colors again")
+    if recorded and area <= bound:
+        raise SlicerError(
+            f"{COLORED_RECORD}: lines records grooves, but the bodies leave no skin open "
+            f"({area:.3g} mm^2, within the rounding bound {bound:.3g} mm^2); run tdmg flat "
+            "--colors again")
+    if not recorded:
+        return
+    open_, full, skin = _open_skin(record, shells)
+    dist = vertex_dist([full, skin])
+    params = record["identity"]["params"]
+    s = params.get("supersample")
+    grid = params.get("grid_mm")
+    scale = (record.get("transform") or {}).get("scale_mm_per_px")
+    if not (isinstance(s, int) and not isinstance(s, bool) and s >= 1
+            and _finite_number(grid) and grid > 0 and _finite_number(scale) and scale > 0):
+        raise SlicerError(f"{COLORED_RECORD}: the identity's supersample and grid_mm and "
+                          "the transform's scale_mm_per_px must be numbers above 0 to "
+                          "check the grooves")
+    reach_mm = (grooves.width_mm / 2 + math.sqrt(2) / 2 * scale / s
+                + snap_move_mm(grid))
+    # A buffer is a polygon inscribed in the true round reach (QUAD_SEGS segments per
+    # quarter circle); buffering by reach_mm / cos(pi / (4 QUAD_SEGS)) makes it contain
+    # the round reach exactly, so the polygonisation cannot leave a recorded groove out.
+    covering = reach_mm / math.cos(math.pi / (4 * QUAD_SEGS))
+    reach = shapely.union_all([shapely.buffer(_line_geometry(g), covering,
+                                              quad_segs=QUAD_SEGS)
+                               for g in grooves.lines])
+    for part in shapely.get_parts(open_):
+        tol = part.length * dist
+        if part.area <= tol:
+            continue
+        left = float(shapely.difference(part, reach).area)
+        if left > tol:
+            p = part.representative_point()
+            raise SlicerError(
+                f"{COLORED_RECORD}: the bodies leave a groove of {part.area:.6g} mm^2 "
+                f"open near ({p.x:.2f}, {p.y:.2f}) mm that no recorded groove's centre "
+                f"line reaches ({left:.6g} mm^2 beyond {reach_mm:.4g} mm of them); "
+                "F3.gap_open could not check it; run tdmg flat --colors again")
+
+
+def _line_geometry(g: GrooveLine):
+    """A groove's centre line (points and edges) as one shapely geometry."""
+    pts = np.asarray(g.points_mm, dtype=np.float64).reshape(-1, 2)
+    e = np.asarray(g.edges, dtype=np.int64).reshape(-1, 2)
+    parts = [shapely.multipoints(pts)]
+    if len(e):
+        parts.append(shapely.multilinestrings(
+            shapely.linestrings(np.stack([pts[e[:, 0]], pts[e[:, 1]]], axis=1))))
+    return shapely.union_all(parts)
+
+
+def _finite_number(v) -> bool:
+    return (not isinstance(v, bool) and isinstance(v, (int, float))
+            and math.isfinite(v))
+
+
+def turned_grooves(grooves: Grooves, shells: list[Shell]) -> Grooves:
+    """The grooves face down: their centre lines turned as turned_lines turns a drawn
+    line's (mirror_x = x0 + x1), and the skin at the bed: (0, d)."""
+    mirror = mirror_x(shells)
+    lo, hi = grooves.skin_z
+    return Grooves(grooves.width_mm, (0.0, hi - lo), tuple(
+        GrooveLine(g.item, g.host,
+                   np.column_stack([mirror - g.points_mm[:, 0], g.points_mm[:, 1]]),
+                   g.edges, mirror) for g in grooves.lines))
+
+
+def mirror_x(shells: list[Shell]) -> float:
+    """x0 + x1 of the face-up shells' x bounds: tdmg.orca_input.turn_over moves x to
+    mirror_x - x (y unchanged), so turned_lines and turned_grooves turn the same way."""
+    x = np.concatenate([np.asarray(s.vertices)[:, 0] for s in shells])
+    return float(np.float64(x.min())) + float(np.float64(x.max()))
+
+
 def turned_lines(lines: list[CentreLine], shells: list[Shell]) -> list[CentreLine]:
     """The centre lines face down: turned as tdmg.orca_input.turn_over turns the face-up
     shells (x -> x0 + x1 - x, x0 and x1 the shells' x bounds; y unchanged), with mirror_x
     = x0 + x1 so that F3.line_coverage can also name a place in colored.json's frame."""
-    x = np.concatenate([np.asarray(s.vertices)[:, 0] for s in shells])
-    mirror = float(np.float64(x.min())) + float(np.float64(x.max()))
+    mirror = mirror_x(shells)
     return [CentreLine(ln.item, ln.index, ln.host,
                        np.column_stack([mirror - ln.points_mm[:, 0], ln.points_mm[:, 1]]),
                        ln.edges, mirror) for ln in lines]
@@ -798,14 +1021,17 @@ def slice_face(ctx: Context, face: str, shells: list[Shell], filaments: list[dic
                inherited: list[CheckResult], inherited_required: frozenset[str],
                portability: CheckResult, allowed, *,
                portability_required: bool = True,
-               lines: list[CentreLine] = ()) -> dict:
+               lines: list[CentreLine] = (), grooves: Grooves | None = None) -> dict:
     """One face: orca-input.3mf, its gate check, the OrcaSlicer run and the checks.
     Returns {"record", "files" (by path in the output folder), "identity"}.
     lines: the model's drawn lines in this face's frame (centre_lines_of, turned_lines
-    face down); with any, F3.line_coverage is among the checks and required.
+    face down); with any, F3.line_coverage is among the checks and required. grooves:
+    the model's grooves in this face's frame (grooves_of, turned_grooves face down), or
+    None; with any, F3.gap_open is among the checks and required.
     portability_required False leaves F6.portability out of the required set (it stays
     in the checks): tdmg.calibration_strip's strips, whose plan does not require it."""
     folder = FACE_FOLDER[face]
+    has_grooves = grooves is not None and bool(grooves.lines)
     orca = write_orca_input(shells)
     f2 = orca_input_check(orca, shells)
     fmap = filament_map(shells)
@@ -851,7 +1077,8 @@ def slice_face(ctx: Context, face: str, shells: list[Shell], filaments: list[dic
             # lines only when there are any: a plan without lines makes the same call as
             # before Task 5b, which the tests' stand-ins for color_slice_checks (tests/
             # test_color_slice.py _all_pass, tests/test_calibration_strip.py) accept.
-            **({"lines": lines} if lines else {}))
+            **({"lines": lines} if lines else {}),
+            **({"grooves": grooves} if has_grooves else {}))
         counted = len(color_record["layers"]) if color_record["measured"] else None
         f6 = _cross_check_layers(f6, stats, {"layer_count": counted})
         stats_bytes = ((out_dir / STATS_NAME).read_bytes()
@@ -859,7 +1086,7 @@ def slice_face(ctx: Context, face: str, shells: list[Shell], filaments: list[dic
         log_bytes = log.read_bytes() if log.is_file() else None
     checks = [*inherited, f2, *color, *f6, portability]
     required = (inherited_required | {ORCA_CHECK}
-                | required_check_ids(len(shells), bool(lines))
+                | required_check_ids(len(shells), bool(lines), has_grooves)
                 | SLICER_F6_IDS | ({"F6.portability"} if portability_required else set()))
     quarantined = any(c.status == "FAIL" for c in checks if c.id in required)
     files = {f"{folder}/{ORCA_INPUT_NAME}": orca}
@@ -1024,6 +1251,8 @@ def make_color_slice(colored_dir, out_dir, slicer_dir=None, timeout_s=None,
     record_in, raw, files_in = read_colored(colored_dir)
     shells = ams_shells(record_in, files_in)
     lines_up = centre_lines_of(record_in, shells)
+    grooves_up = grooves_of(record_in, shells)
+    check_grooves_recorded(record_in, shells, grooves_up)
     model_3mf = files_in[MODEL_3MF]
     model_check = export_3mf_check(model_3mf, shells)
     if model_check.status != "PASS":
@@ -1057,6 +1286,8 @@ def make_color_slice(colored_dir, out_dir, slicer_dir=None, timeout_s=None,
     colored_sha = _sha(raw)
     faces = {"up": shells, "down": turn_over(shells) if "down" in sliced else None}
     face_lines = {"up": lines_up, "down": turned_lines(lines_up, shells)}
+    face_grooves = {"up": grooves_up, "down": (None if grooves_up is None
+                                               else turned_grooves(grooves_up, shells))}
     allowed = allowed_counts(shells, ctx.process)
     if "down" in sliced and allowed_counts(faces["down"], ctx.process) != allowed:
         raise SlicerError("the turned bodies allow other layer counts than face up")
@@ -1081,7 +1312,8 @@ def make_color_slice(colored_dir, out_dir, slicer_dir=None, timeout_s=None,
     face_records, face_ids = {}, {}
     for side in sliced:
         done = slice_face(ctx, side, faces[side], filaments, inherited, inherited_required,
-                          portability, allowed, lines=face_lines[side])
+                          portability, allowed, lines=face_lines[side],
+                          grooves=face_grooves[side])
         face_records[side] = done["record"]
         face_ids[side] = done["identity"]
         files.update(done["files"])

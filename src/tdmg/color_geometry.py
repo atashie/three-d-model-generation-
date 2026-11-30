@@ -27,6 +27,14 @@ and after the Task 3 quality review):
   the base body and one inlay body per color directly from the cells (prism_mesh), face
   up, with no 3-D boolean.
 
+- Grooves (thin_lines gap, docs/plans/2026-11-23-gap-lines.md, Task 3): the fine map may
+  hold the reserved label GAP, outside every palette index. color_regions gives its
+  region clipped to S as ColorRegions.gaps (not an inlay, not in the base top), color_cells
+  labels its cells GAP, and ams_bodies gives a GAP cell the base from 0 to T - d and
+  nothing above: an empty groove, skin-deep, with the base as its floor. GAP is never a
+  body, a palette entry or a 3MF color. A map with no GAP gives the results from before
+  grooves existed.
+
 Pure: no I/O, no record. The caller builds S (the cleaned R1 silhouette) and passes the
 rule values.
 """
@@ -69,6 +77,10 @@ STATUSES = ("inlay", "vanished_in_fine", "outside_silhouette")
 ULPS = 4
 EPS = float(np.finfo(float).eps)
 TRANSFORM_KEYS = ("scale_mm_per_px", "x0_px", "y1_px")  # what apply_transform reads
+# The reserved fine-map label of a groove (thin_lines gap): above every palette index (a
+# palette has at most 254 colors, tdmg.colors.LABELS_OUTSIDE), and it fits the uint8 map
+# smooth_labels gives such a palette. A label, not a threshold.
+GAP = 255
 
 
 class ColorGeometryError(ValueError):
@@ -88,12 +100,15 @@ class ColorRegions:
       way.
     report: JSON-safe; see color_regions.
     warnings: one line per non-inlay color, and one if the base is not in the fine map.
+    gaps: the GAP region (the grooves) clipped to S, as polygons sorted by order_key;
+      () when the fine map has no GAP.
     """
 
     inlays: dict[int, list[Polygon]]
     base_top: list[Polygon]
     report: dict
     warnings: list[str]
+    gaps: tuple[Polygon, ...] = ()
 
 
 def _supersample(value) -> int:
@@ -212,7 +227,8 @@ def color_regions(fine, supersample, transform, silhouette, *, n_colors, base_in
     fine, supersample: the fine label map and its factor (fine_regions_px).
     transform: tdmg.flat.to_model's dict. silhouette: S, a valid Polygon or MultiPolygon
     in mm with area > 0 (the cleaned R1 shape). n_colors: the palette size, an int >= 1;
-    every fine label must be below it. base_index: the base color, an int in
+    every fine label must be below it or GAP (a groove). base_index: the base color, an
+    int in
     [0, n_colors). thin_width_mm: finite, > 0 (the caller passes
     flat.sliver.opening_width); used only to report thin parts. Bools are refused for
     every number. ColorGeometryError names the bad argument.
@@ -230,14 +246,20 @@ def color_regions(fine, supersample, transform, silhouette, *, n_colors, base_in
     warnings: one line per non-inlay color and one if the base is not in fine, each
     ending with the number of filaments the AMS output will use (the base plus each
     inlay color).
+    Grooves: GAP pixels' region in mm intersected with S is gaps; the base top is S less
+    the inlays and the gaps, and report["gap"] = {"area_mm2", "parts"} is added only when
+    fine has GAP (so a map without it gives the report from before grooves existed).
     """
     a = _fine(fine)
     s = _supersample(supersample)
     n_colors = _int("n_colors", n_colors, 1)
     base_index = _int("base_index", base_index, 0, n_colors)
-    if int(a.max()) >= n_colors:
-        raise ColorGeometryError(f"fine has label {int(a.max())}, not below n_colors "
-                                 f"{n_colors}")
+    labels = a[a != GAP]
+    if labels.size and int(labels.max()) >= n_colors:
+        raise ColorGeometryError(f"fine has label {int(labels.max())}, not below n_colors "
+                                 f"{n_colors} (nor the groove label {GAP})")
+    if n_colors > GAP:
+        raise ColorGeometryError(f"n_colors must be at most {GAP}, the groove label")
     thin_width_mm = _positive("thin_width_mm", thin_width_mm)
     transform = _transform(transform)
     silhouette = _silhouette(silhouette)
@@ -265,7 +287,13 @@ def color_regions(fine, supersample, transform, silhouette, *, n_colors, base_in
                         "area_mm2": float(sum(p.area for p in parts)),
                         "parts": len(parts), "thin": thin_regions(parts, thin_width_mm)})
 
-    all_inlays = [p for polys in inlays.values() for p in polys]
+    has_gap = bool((a == GAP).any())
+    gaps: tuple[Polygon, ...] = ()
+    if has_gap:
+        gap_px = fine_regions_px(a, s, labels=[GAP])[GAP]
+        gaps = tuple(sorted(_polygonal(shapely.intersection(
+            apply_transform(gap_px, transform), silhouette)), key=order_key))
+    all_inlays = [p for polys in inlays.values() for p in polys] + list(gaps)
     if all_inlays:
         base = shapely.difference(silhouette, shapely.union_all(all_inlays))
     else:
@@ -278,6 +306,8 @@ def color_regions(fine, supersample, transform, silhouette, *, n_colors, base_in
                        "area_mm2": base_area},
               "base_thin": thin_regions(base_top, thin_width_mm),
               "silhouette_area_mm2": float(silhouette.area)}
+    if has_gap:
+        report["gap"] = {"area_mm2": float(sum(p.area for p in gaps)), "parts": len(gaps)}
     filaments = 1 + len(inlays)  # the base and one per inlay color (the AMS bodies)
     warnings = []
     if not base_present:
@@ -287,7 +317,7 @@ def color_regions(fine, supersample, transform, silhouette, *, n_colors, base_in
                         f"{_filaments(filaments)}")
     warnings += [_warning(e["index"], e["status"], filaments)
                  for e in entries if e["status"] != "inlay"]
-    return ColorRegions(inlays, base_top, report, warnings)
+    return ColorRegions(inlays, base_top, report, warnings, gaps)
 
 
 # --- AMS bodies (Decision 6, as amended during Task 4) ---------------------------------
@@ -627,8 +657,11 @@ def color_cells(regions: ColorRegions, silhouette, base_index, *,
     base_index = _int("base_index", base_index, 0)
     if base_index in regions.inlays:
         raise ColorGeometryError(f"base_index {base_index} is an inlay color in regions")
+    if base_index == GAP:
+        raise ColorGeometryError(f"base_index {GAP} is the groove label")
     pieces = [(c, p) for c in sorted(regions.inlays) for p in regions.inlays[c]]
     pieces += [(base_index, p) for p in regions.base_top]
+    pieces += [(GAP, p) for p in regions.gaps]
     coords = np.concatenate([shapely.get_coordinates(g)
                              for g in [silhouette, *(p for _, p in pieces)]])
     max_abs = float(np.abs(coords).max())
@@ -887,7 +920,8 @@ def ams_bodies(cells: Cells, *, thickness_mm, skin_mm) -> list[Body]:
     refused), with T > d so that there is base material under every inlay.
     ColorGeometryError names the bad argument. With z0 = T - d (computed once):
     - base: every cell, from 0 to T if it is base-colored, else from 0 to z0;
-    - inlay c: the cells labelled c, from z0 to T.
+    - inlay c: the cells labelled c, from z0 to T; a GAP cell (a groove) is no body's
+      above z0, so the groove is empty from z0 to T with the base as its floor.
     Each body is prism_mesh of its cells, so all bodies use the same x, y vertices on the
     grid and the same z floats, with no boolean and no translation.
     """
@@ -905,7 +939,7 @@ def ams_bodies(cells: Cells, *, thickness_mm, skin_mm) -> list[Body]:
     base = cells.base_index
     ranges = [(0.0, thickness_mm if k == base else z0) for k in cells.labels]
     bodies = [_body("base", base, list(cells.cells), ranges, cells.grid_mm)]
-    for c in sorted(set(cells.labels) - {base}):
+    for c in sorted(set(cells.labels) - {base, GAP}):
         mine = cells.of(c)
         bodies.append(_body(f"color-{c}", c, mine, [(z0, thickness_mm)] * len(mine),
                             cells.grid_mm))

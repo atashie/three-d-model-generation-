@@ -27,6 +27,7 @@ from tdmg.color_checks import (
     partition_tolerance,
 )
 from tdmg.color_geometry import (
+    GAP,
     PINCH_K,
     Body,
     Cells,
@@ -35,12 +36,13 @@ from tdmg.color_geometry import (
     ams_bodies,
     color_cells,
     color_regions,
+    fine_regions_px,
     pinch_vertices,
     prism_mesh,
     storage_grid_mm,
     vertex_dist,
 )
-from tdmg.flat import QUAD_SEGS, encode_stl, to_model
+from tdmg.flat import QUAD_SEGS, apply_transform, encode_stl, to_model
 from tdmg.profiles import load_printer
 from tdmg.rules import load_rules
 
@@ -1082,3 +1084,106 @@ def test_encode_stl_is_public():
     _, bodies = bodies_of("box")
     assert encode_stl(bodies[0].mesh)[:80] is not None
     assert not hasattr(tdmg.flat, "_encode_stl")
+
+
+# --- gap lines, Task 3: grooves (docs/plans/2026-11-23-gap-lines.md) ---------------------
+
+def gap_plan():
+    """An 8 x 8 mm map at 1 mm per px: base 0, inlay 1 in the lower left quarter, and a
+    groove (GAP) along row 2 from column 1 to 6, crossing the base only, and row 5 from
+    column 1 to 6, crossing the inlay and the base."""
+    fine = np.zeros((8, 8), np.uint8)
+    fine[4:, :4] = 1
+    fine[2, 1:7] = GAP
+    fine[5, 1:7] = GAP
+    full, transform = image_box(8, 8, 8)
+    regions = color_regions(fine, 1, transform, full, n_colors=2, base_index=0,
+                            thin_width_mm=0.4)
+    return fine, transform, full, regions
+
+
+def gap_bodies():
+    *_, regions = gap_plan()
+    cells = color_cells(regions, image_box(8, 8, 8)[0], 0)
+    return cells, ams_bodies(cells, thickness_mm=T, skin_mm=SKIN)
+
+
+def test_gap_is_its_own_region_not_an_inlay_and_not_in_the_base_top():
+    fine, transform, full, regions = gap_plan()
+    assert GAP not in regions.inlays and GAP > 254          # outside any palette index
+    groove = shapely.union_all(regions.gaps)
+    want = shapely.intersection(apply_transform(fine_regions_px(fine, 1)[GAP], transform),
+                                full)
+    assert groove.symmetric_difference(want).area == 0
+    assert groove.area == pytest.approx(12.0)
+    base_top = shapely.union_all(regions.base_top)
+    inlay = shapely.union_all(regions.inlays[1])
+    assert base_top.intersection(groove).area == 0 and inlay.intersection(groove).area == 0
+    assert (base_top.area + inlay.area + groove.area) == pytest.approx(full.area)
+    assert regions.report["gap"] == {"area_mm2": pytest.approx(12.0), "parts": 2}
+    # A map with no groove has no gap entry: its report is the one from before gaps.
+    plain = color_regions(np.where(fine == GAP, 0, fine), 1, transform, full, n_colors=2,
+                          base_index=0, thin_width_mm=0.4)
+    assert "gap" not in plain.report and plain.gaps == ()
+
+
+def test_gap_cells_are_labelled_gap_and_never_a_body():
+    cells, bodies = gap_bodies()
+    assert GAP in cells.labels
+    assert sum(c.area for c in cells.of(GAP)) == pytest.approx(12.0)
+    assert [b.name for b in bodies] == ["base", "color-1"]
+    assert all(b.index != GAP for b in bodies)
+    # The base holds every cell; a groove cell only up to T - d, as under an inlay.
+    base = bodies[0]
+    assert base.parts == cells.cells
+    z0 = T - SKIN
+    assert base.expected_volume_mm3 == pytest.approx(
+        cells.silhouette.area * z0 + sum(c.area for c in cells.of(0)) * SKIN)
+
+
+def test_no_triangle_above_the_skin_floor_inside_the_groove():
+    cells, bodies = gap_bodies()
+    groove = shapely.union_all(cells.of(GAP)).buffer(-1e-6)
+    z0 = T - SKIN
+    for body in bodies:
+        mesh = stored(body.mesh)
+        centres = mesh.triangles_center
+        inside = shapely.contains_xy(groove, centres[:, 0], centres[:, 1])
+        assert (centres[inside, 2] <= z0 + 1e-6).all(), body.name   # float32 STL
+    # The base top over the groove is at T - d: the groove floor.
+    base = stored(bodies[0].mesh)
+    centres = base.triangles_center
+    inside = shapely.contains_xy(groove, centres[:, 0], centres[:, 1])
+    assert np.isclose(centres[inside, 2], z0, atol=1e-6).any()
+
+
+def test_gap_bodies_are_closed_and_every_ams_check_passes():
+    cells, bodies = gap_bodies()
+    result = ams_checks(bodies, cells, T, colors=3, palette_cap=4,
+                        printer=load_printer("bambu-a1"), rules=load_rules(), skin_mm=SKIN)
+    statuses = {(name, c.id): c.status for name in result["bodies"]
+                for c in result["bodies"][name]}
+    assert set(result["bodies"]) == {"base", "color-1"}
+    assert len(statuses) == sum(len(v) for v in result["bodies"].values())
+    assert set(statuses.values()) == {"PASS"}, statuses
+    assembly = {c.id: c for c in result["assembly"]}
+    assert {c.status for c in assembly.values()} == {"PASS"}, assembly
+    part = assembly["F4.color_partition"]
+    # The groove holds no plastic: the bodies hold S x T less the groove x d.
+    assert part.measured["groove_volume_mm3"] == pytest.approx(12.0 * SKIN)
+    assert part.threshold["expected_volume_mm3"] == pytest.approx(
+        cells.raw_silhouette.area * T - 12.0 * SKIN)
+    assert assembly["F4.filaments"].measured == 2
+
+
+def test_partition_with_a_groove_needs_the_skin_depth():
+    cells, bodies = gap_bodies()
+    with pytest.raises(ColorCheckError, match="skin_mm"):
+        color_partition_check(cells, bodies, T)
+
+
+def test_partition_without_a_groove_is_unchanged_by_the_skin_depth():
+    cells, bodies = bodies_of("box")
+    a = color_partition_check(cells, bodies, T).as_dict()
+    b = color_partition_check(cells, bodies, T, skin_mm=SKIN).as_dict()
+    assert a == b and "groove_volume_mm3" not in a["measured"]

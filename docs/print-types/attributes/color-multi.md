@@ -304,9 +304,10 @@ source.
   the colors that vanished in smoothing.
 - **Step 2 (exists):** every body is read back from its STL bytes and gets the F1
   topology checks and its own `F2.export_matches_geometry`.
-  - **AMS:** `F4.color_partition` (the inlays and the base top do not overlap, their
-    union equals the silhouette, and the volumes sum to its area × T, all within derived
-    rounding bounds); `F4.filaments` (the non-empty bodies are at most `colors` and the
+  - **AMS:** `F4.color_partition` (the inlays, the base top and, under `thin_lines:
+    gap`, the groove regions do not overlap, their union equals the silhouette, and the
+    volumes sum to its area × T, less the grooves' area × d, all within derived rounding
+    bounds); `F4.filaments` (the non-empty bodies are at most `colors` and the
     printer's slots); `F2.fits_build_volume` on all bodies together and `F5.triangles` on
     their sum, as one plate; `F2.export_3mf_matches_bodies` (lib3mf reads `model.3mf`
     back, and each shell must be its body's gated mesh exactly, in its color; the zip
@@ -336,6 +337,10 @@ source.
   - with drawn lines (`thin_lines: widen`), `F3.line_coverage`: each drawn line's centre
     line, sampled every 0.05 mm, within the F3 allowance of its color's plastic on every
     layer where the color it is drawn inside has a body;
+  - with grooves (`thin_lines: gap`), `F3.gap_open`: each groove's centre line, on every
+    skin layer, clipped to that layer's grooves and sampled every 0.05 mm, at least half
+    the groove width less the F3 allowance from every color's plastic, and never
+    covered;
   - `F6.portability` on `model.3mf` (PrusaSlicer; its volume is information only).
 
   **Warnings**, recorded and printed but never blocking: each color's

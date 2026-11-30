@@ -1,0 +1,29 @@
+Found **one Medium defect; no High defects**.
+
+**Medium — overlapping reach still allows an omitted groove to bypass checking.**  
+[src/tdmg/color_slicing.py:854](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:854)
+
+Being inside the remaining lines’ buffers does not establish that `F3.gap_open` samples the omitted groove.
+
+Reproduced with a synthetic, watertight model using `color_cells` and `ams_bodies`:
+
+- Groove width: **0.114 mm**. Retained U-shaped centre line: `(17,17.94) → (3,17.94) → (3,18.06) → (17,18.06)`.
+- Omitted centre line: `(4,18) → (16,18)`.
+- Scale **0.02 mm/px**, supersample **4**, grid **2⁻¹⁹ mm**. The derived reach is approximately **0.060537 mm**, covering the space between the U’s arms.
+- Removing the inner line passes `check_grooves_recorded`.
+- Synthetic G-code adds a **0.05 mm-wide T0 bead from `(10,18)` to `(18,18)`**, covering the omitted line through the U’s open end. **Every required color-G-code check passes**, face up and face down.
+- Restoring the inner entry makes **`F3.gap_open` FAIL** on both faces. The retained line remains 0.035 mm from plastic; the omitted line has covered samples.
+
+No width or scale inflation is involved.
+
+**Suggested change:** bind the complete gap centre-line metadata to the build identity and verify it before slicing. Reach containment alone cannot prove completeness. Add this overlapping-U regression, including the filled-groove G-code case.
+
+Validation was read-only:
+
+- Used `Get-Content`, `rg`, Git inspection, and `git diff --check`.
+- Ran `.venv/Scripts/python.exe -B` with artifacts intercepted in memory and disk mutations blocked.
+- **14 gap-related G-code tests passed**, plus four slice-test functions and **48 geometry cases** covering clipping, split grooves, supersampling and widths through 250 mm.
+- Removing only the new coverage logic made the partial-deletion regression fail.
+- Found no additional concrete reach-derivation, rule-2, or false-rejection defect. A larger nested-image buffering probe was interrupted; no full suite or real slicer ran.
+
+No files were modified.

@@ -74,6 +74,23 @@ can change it per job. Narrower is untested; wider gaps are more visible."
    up to nearly the groove's middle from each side and still pass. Whether that still
    reads as a gap is shown by print, not by this check.
 
+   **The test's answer (Task 4, 2026-11-24):** `F3.edge_overprint` alone does not cover
+   it, so `F3.gap_open` is built (`tdmg.color_gcode`, required only with a groove in the
+   model). With the base printed across a groove on a skin layer,
+   `F3.edge_overprint` measures at most half the groove's width outside the section:
+   it FAILs at 1.0, 0.41 and 0.4 mm (0.5, 0.205 and 0.2 mm, against 0.2 mm), but at
+   0.3 mm (0.15 mm) it is only UNKNOWN, and at 0.2 mm (0.1 mm) the filled groove PASSes
+   (`tests/test_color_gcode.py`, `test_edge_overprint_on_plastic_across_a_groove`).
+   `gap_width_mm` takes any width above 0, and at 0.41 mm the margin is 0.005 mm.
+   `F3.gap_open` FAILs any centre-line sample that plastic covers
+   (`test_a_narrow_groove_filled_fails_gap_open_where_edge_overprint_does_not`). The
+   groove's domain on a layer is the model's whole outline (the base body's section
+   outside the skin) less the union of the bodies' sections there.
+   A groove counts as in the model when its centre line meets the groove cells; where
+   its centre line leaves the model's outline but a sliver of its cut stays inside it,
+   `F3.gap_open` has no sample, and plastic there is held only to `F3.edge_overprint`'s
+   allowance.
+
 ## Tests
 
 - No `thin_lines` key: records byte-identical; `tdmg library verify roadie-drop` exits

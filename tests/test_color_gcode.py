@@ -29,11 +29,14 @@ from tdmg.color_gcode import (
     COLOR_TIME,
     COLOR_WASTE,
     FILAMENTS_USED,
+    GAP_OPEN,
     GATED_CHECK_IDS,
     INFO_CHECK_IDS,
     LINE_COVERAGE,
     TOOL_PLACEMENT,
     CentreLine,
+    GrooveLine,
+    Grooves,
     color_slice_checks,
     f3_required_ids,
     f3_warning_ids,
@@ -52,7 +55,7 @@ from tdmg.printed import (
     Setup,
     UnsupportedGcode,
 )
-from tdmg.threemf import Shell
+from tdmg.threemf import Shell, ThreeMFError
 
 HEXES = ["#f60606", "#f5f5f5", "#f0f10a", "#451812"]
 SQUARE = shapely.box(0, 0, 20, 20)
@@ -965,3 +968,208 @@ def test_a_line_face_down_is_measured_where_the_turned_model_puts_it():
     assert (w["layer"], w["z"], w["allowance_mm"]) == (1, 0.2, 0.275)
     assert w["at_model_mm"] == pytest.approx([13.0, 10.0])
     assert w["at_colored_mm"] == pytest.approx([7.0, 10.0])
+
+
+# --- gap lines, Task 4: the gate for a groove (docs/plans/2026-11-23-gap-lines.md) -------
+
+# A groove (thin_lines gap) across the base's ring at y = 18, x 2 to 18: on layer 2 (the
+# skin, z 0.2 to 0.4) no body is there; layer 1 is the whole square. Its centre line is
+# recorded as the plan's items[0], host the base (0).
+GROOVE_POINTS = np.array([(3 + 0.5 * k, 18.0) for k in range(29)])
+GROOVE_EDGES = np.array([(k, k + 1) for k in range(28)])
+SKIN_Z = (0.2, 0.4)
+
+
+def groove(width):
+    return shapely.box(2, 18 - width / 2, 18, 18 + width / 2)
+
+
+def groove_bodies(width=0.41):
+    ring = RING.difference(groove(width))
+    base = trimesh.util.concatenate([_slab(SQUARE, 0, 0.2), _slab(ring, 0.2, 0.4)])
+    return [_shell("ams-base", "base", 0, base), *bodies()[1:]]
+
+
+def grooves(width=0.41, points=GROOVE_POINTS, mirror_x=None, skin=SKIN_Z):
+    return Grooves(width, skin, (GrooveLine(0, 0, np.asarray(points, float), GROOVE_EDGES,
+                                            mirror_x),))
+
+
+def clear_text(width=0.41):
+    return text_of([SQUARE], [RING.difference(groove(width)), 1, A, 2, B])
+
+
+BEAD_TEXT = text_of([SQUARE], [RING, 1, A, 2, B])   # the base printed over the groove
+
+
+def run_grooves(text, g, shells=None):
+    checks, record = color_slice_checks(text.encode(), shells or groove_bodies(g.width_mm),
+                                        setup(), grooves=g)
+    json.dumps([c.as_dict() for c in checks], allow_nan=False)
+    json.dumps(record, allow_nan=False)
+    return {c.id: c for c in checks}, [c.id for c in checks]
+
+
+def printable_grooves(checks, tools=3):
+    return verdict(list(checks.values()), set(required_check_ids(tools, gaps=True))) == \
+        "PRINTABLE"
+
+
+@pytest.mark.parametrize("width, status, over", [
+    (1.0, "FAIL", 0.5), (0.41, "FAIL", 0.205), (0.4, "FAIL", 0.2), (0.3, "UNKNOWN", 0.15),
+    (0.2, "PASS", 0.1)])
+def test_edge_overprint_on_plastic_across_a_groove(width, status, over):
+    """Task 4 step 1, the question: does the required whole-model F3.edge_overprint
+    catch plastic printed across a groove on a skin layer? The section has the groove cut
+    out, so the bead is measured as plastic outside the model: its worst is half the
+    groove's width. Over the allowance (0.2 mm) it FAILs, so a groove of 0.4 mm or more is
+    caught; at 0.3 mm the worst, 0.15 mm, is within the sampling bound of the allowance
+    and it is only UNKNOWN; at 0.2 mm (0.1 mm, below the allowance by more than the
+    sampling bound) the filled groove PASSes. So
+    F3.edge_overprint alone does not guard a groove narrower than about twice the
+    allowance (gap_width_mm takes any width above 0): F3.gap_open does."""
+    checks, _ = run(BEAD_TEXT, groove_bodies(width))
+    c = checks["F3.edge_overprint"]
+    assert c.status == status, c.note
+    assert c.measured["max_over_mm"] == pytest.approx(over, abs=1e-5)
+    assert c.measured["worst_z"] == 0.4
+
+
+def test_a_clear_groove_passes_every_required_check():
+    checks, order = run_grooves(clear_text(), grooves())
+    required = required_check_ids(3, gaps=True)
+    assert {checks[i].status for i in required} == {"PASS"}, {
+        i: checks[i].status for i in required if checks[i].status != "PASS"}
+    assert printable_grooves(checks)
+    c = checks[GAP_OPEN]
+    # After the per-tool F3 checks, before the information.
+    assert order.index(GAP_OPEN) == 6 + 3 * 3
+    m = c.measured
+    assert (m["width_mm"], m["half_width_mm"]) == (0.41, 0.205)
+    assert m["skin_z_mm"] == [0.2, 0.4]
+    (row,) = m["grooves"]
+    assert (row["item"], row["host"], row["layers"]) == (0, 0, [2])
+    assert row["samples_measured"] > 0
+    # The walls stop at the groove's edge: the centre is half the width from plastic.
+    assert row["min_distance_mm"] == pytest.approx(0.205, abs=1e-6)
+    assert c.threshold == {"first_layer_mm": 0.275, "other_layers_mm": 0.2}
+    assert c.rule == "acceptance.dimension.tolerance"
+    assert "Required for PRINTABLE" in c.note
+
+
+def test_plastic_across_the_groove_fails_gap_open_naming_the_worst_place():
+    checks, _ = run_grooves(BEAD_TEXT, grooves())
+    c = checks[GAP_OPEN]
+    assert c.status == "FAIL", c.note
+    w = c.measured["worst"]
+    assert (w["item"], w["tool"], w["layer"], w["z"]) == (0, 0, 2, 0.4)
+    assert w["distance_mm"] == 0.0
+    assert w["need_mm"] == pytest.approx(0.005)
+    assert w["at_model_mm"][1] == pytest.approx(18.0)
+    assert w["at_colored_mm"] == w["at_model_mm"]
+    assert "items[0]" in c.note and "T0" in c.note and "z 0.4" in c.note
+    assert not printable_grooves(checks)
+
+
+def test_a_narrow_groove_filled_fails_gap_open_where_edge_overprint_does_not():
+    checks, _ = run_grooves(BEAD_TEXT, grooves(0.3))
+    assert checks["F3.edge_overprint"].status == "UNKNOWN"
+    c = checks[GAP_OPEN]
+    assert c.status == "FAIL", c.note
+    assert c.measured["worst"]["need_mm"] == 0.0         # half 0.15 is below the allowance
+    clear, _ = run_grooves(clear_text(0.3), grooves(0.3))
+    assert clear[GAP_OPEN].status == "PASS", clear[GAP_OPEN].note
+
+
+def test_plastic_up_to_the_need_and_within_the_sampling_bound():
+    # The need in a 1 mm groove is 0.5 - 0.2 = 0.3 mm. The base printed 0.19 mm into it
+    # from each side leaves the centre 0.31 mm from plastic: above the need, but within
+    # the sampling bound (0.025 mm) of it, so UNKNOWN. At 0.1 mm in (0.4 mm left) it
+    # PASSes, at 0.3 mm (0.2 mm left) it FAILs.
+    for inset, status in ((0.1, "PASS"), (0.19, "UNKNOWN"), (0.3, "FAIL")):
+        slot = shapely.box(2, 17.5 + inset, 18, 18.5 - inset)
+        text = text_of([SQUARE], [RING.difference(slot), 1, A, 2, B])
+        checks, _ = run_grooves(text, grooves(1.0))
+        assert checks[GAP_OPEN].status == status, (inset, checks[GAP_OPEN].note)
+
+
+def test_a_groove_with_no_sample_in_any_skin_layer_groove_is_unknown():
+    # Its centre line lies in inlay 1, where no groove was cut.
+    checks, _ = run_grooves(clear_text(), grooves(points=GROOVE_POINTS * [0.3, 0.55]))
+    c = checks[GAP_OPEN]
+    assert c.status == "UNKNOWN", c.note
+    assert "items[0] has no sample in a groove on any skin layer" in c.note
+
+
+def test_gap_open_is_unknown_when_not_measured(monkeypatch):
+    for gcode, why in ((None, None), (clear_text().encode(), "the slicer failed")):
+        checks, _ = color_slice_checks(gcode, groove_bodies(), setup(), not_measured=why,
+                                       grooves=grooves())
+        by = {c.id: c for c in checks}
+        assert by[GAP_OPEN].status == "UNKNOWN"
+        assert len(checks) == 3 + 3 + 3 * 3 + 1 + 3
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(color_gcode, "analyse_sections", boom)
+    checks, _ = run_grooves(clear_text(), grooves())
+    assert checks[GAP_OPEN].status == "UNKNOWN"
+    assert "analysis error: RuntimeError: boom" in checks[GAP_OPEN].note
+
+
+def test_no_grooves_no_gap_open_and_the_required_set_is_unchanged():
+    _, order = run_lines(text_of(**GOOD), [])
+    assert GAP_OPEN not in order
+    assert required_check_ids(3, gaps=True) - required_check_ids(3) == {GAP_OPEN}
+    assert GAP_OPEN not in required_check_ids(3, lines=True)
+
+
+def test_a_groove_face_down_is_measured_where_the_turned_model_puts_it():
+    down = turn_over(groove_bodies())
+    mirrored = np.column_stack([20 - GROOVE_POINTS[:, 0], GROOVE_POINTS[:, 1]])
+    g = grooves(points=mirrored, mirror_x=20.0, skin=(0.0, 0.2))
+    a, b = placed_turned(A), placed_turned(B)
+    clear = placed_turned(RING.difference(groove(0.41)))
+    checks, _ = run_grooves(text_of([b, 1, a, 0, clear], [SQUARE], loads=(2,)), g, down)
+    assert checks[GAP_OPEN].status == "PASS", checks[GAP_OPEN].note
+    checks, _ = run_grooves(text_of([b, 1, a, 0, placed_turned(RING)], [SQUARE],
+                                    loads=(2,)), g, down)
+    c = checks[GAP_OPEN]
+    assert c.status == "FAIL", c.note
+    w = c.measured["worst"]
+    # The first layer's allowance (0.275 mm, above half the groove): never covered.
+    assert (w["layer"], w["z"], w["allowance_mm"], w["need_mm"]) == (1, 0.2, 0.275, 0.0)
+    assert w["at_colored_mm"][0] == pytest.approx(20 - w["at_model_mm"][0])
+
+
+def test_a_groove_centre_line_past_the_model_is_measured_inside_it():
+    # A groove clipped to the model: it runs across the whole 20 mm square (open at both
+    # sides, as a cut clipped to S), and its centre line from x = -3 to 23 mm, past the
+    # square: only the part inside the model is sampled. Clear: PASS; the base printed
+    # over it: FAIL.
+    cut = shapely.box(0, 18 - 0.205, 20, 18 + 0.205)
+    ring = RING.difference(cut)
+    base = trimesh.util.concatenate(
+        [_slab(SQUARE, 0, 0.2)] + [_slab(p, 0.2, 0.4) for p in ring.geoms])
+    shells = [_shell("ams-base", "base", 0, base), *bodies()[1:]]
+    points = np.array([(-3 + 0.5 * k, 18.0) for k in range(53)])
+    g = Grooves(0.41, SKIN_Z, (GrooveLine(0, 0, points, np.array(
+        [(k, k + 1) for k in range(52)])),))
+    checks, _ = run_grooves(text_of([SQUARE], [ring, 1, A, 2, B]), g, shells)
+    c = checks[GAP_OPEN]
+    assert c.status == "PASS", c.note
+    assert c.measured["grooves"][0]["samples_measured"] == pytest.approx(
+        20.0 / EDGE_SAMPLE_MM + 1, abs=2)
+    checks, _ = run_grooves(BEAD_TEXT, g, shells)
+    c = checks[GAP_OPEN]
+    assert c.status == "FAIL", c.note
+    assert 0.0 <= c.measured["worst"]["at_model_mm"][0] <= 20.0
+
+
+def test_grooves_need_the_base_first():
+    # F3.gap_open reads the base body's outline; shells not base first are refused before
+    # any check (tdmg.threemf.check_shells), so it never reads another body as the base.
+    shells = groove_bodies()
+    with pytest.raises(ThreeMFError, match="base first"):
+        color_slice_checks(clear_text().encode(), [shells[1], shells[0], shells[2]],
+                           setup(), grooves=grooves())

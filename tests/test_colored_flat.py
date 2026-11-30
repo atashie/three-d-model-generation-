@@ -22,8 +22,9 @@ from typer.testing import CliRunner
 import tdmg.colored_flat as cf
 from tdmg.checks import CheckResult, merge_exact
 from tdmg.cli import app
+from tdmg.color_geometry import GAP, fine_regions_px, snap_move_mm, tube_area_bound
 from tdmg.color_geometry import color_cells as cf_color_cells
-from tdmg.color_lines import centre_line
+from tdmg.color_lines import GAPS_METHOD, centre_line
 from tdmg.colored_flat import (
     BORDER_PX,
     COLORED_REQUIRED_CHECKS,
@@ -39,6 +40,7 @@ from tdmg.colored_flat import (
     paint_cells,
 )
 from tdmg.colors import (
+    GAP_DISPLAY_RGB,
     LINES_SMOOTH_RULE,
     MARGIN_PX,
     PREVIEW_SCALE,
@@ -49,7 +51,7 @@ from tdmg.colors import (
     background,
     make_colors,
 )
-from tdmg.flat import FlatError
+from tdmg.flat import FlatError, apply_transform, to_model
 from tdmg.profiles import load_printer
 from tdmg.rules import load_rules
 from tdmg.selection import (
@@ -945,16 +947,119 @@ def test_a_widen_plan_with_an_edited_ridge_is_refused(lined, tmp_path):
     assert not (tmp_path / "out").exists()
 
 
-def test_a_gap_plan_is_refused_until_its_build_exists(tmp_path):
-    # docs/plans/2026-11-23-gap-lines.md: Task 2 writes thin_lines gap plans; the 3D build
-    # of their grooves is Task 3. Until then a gap plan is refused with a clear message,
-    # never built as a remove plan, and nothing is written.
+# --- gap lines, Task 3: the grooves in the 3D build ----------------------------------------
+# docs/plans/2026-11-23-gap-lines.md. lined_disc's red line, cut as a groove 0.41 mm wide.
+
+THICKNESS = 3.0
+SKIN = RULES["color.skin.depth_mm"].default
+
+
+@pytest.fixture(scope="module")
+def grooved(tmp_path_factory):
+    root = tmp_path_factory.mktemp("grooved")
+    sel = write_sel(root / "sel", lined_disc())
+    rec = _config_plan(sel, root / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
+    captured = {}
+
+    def capture(*a, **kw):
+        captured["cells"] = cells = cf_color_cells(*a, **kw)
+        return cells
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "color_cells", capture)
+        flat = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=THICKNESS)
+    return sel, root, rec, flat, captured["cells"]
+
+
+def _stl_mesh(path):
+    return merge_exact(trimesh.load(io.BytesIO(path.read_bytes()), file_type="stl",
+                                    process=False))
+
+
+def test_a_gap_plan_builds_its_groove_and_records_it(grooved):
+    _, root, rec, flat, cells = grooved
+    assert GAP in cells.labels
+    (item,) = rec["lines"]["items"]
+    t = flat["transform"]
+    s = t["scale_mm_per_px"]
+    assert {k: v for k, v in flat["lines"].items() if k != "centre_lines"} == {
+        "mode": "gap", "cut": 1, "width_mm": 0.41, "width_px": 0.41 / s,
+        "method": GAPS_METHOD, "centre_method": cf.CENTRE_LINES_METHOD}
+    (row,) = flat["lines"]["centre_lines"]
+    assert sorted(row) == ["edges", "host", "item", "points_mm"]
+    assert (row["item"], row["host"]) == (0, item["host_final"])
+    # The groove is no body, no palette entry and no 3MF color.
+    assert all(b["index"] != GAP for b in flat["bodies"])
+    assert all(p["index"] != GAP for p in flat["palette"])
+    palette = json.loads((root / "out" / cf.PALETTE_NAME).read_bytes())
+    assert GAP not in [sh["index"] for sh in palette["shells"]]
+    # Every gated check passes; the verdict waits for the slicer, as for every plan.
+    for b in flat["bodies"]:
+        assert {c["status"] for c in b["checks"] if c["id"] != "F3.thin_regions"} == \
+            {"PASS"}, b["name"]
+    assert {c["status"] for c in flat["assembly"]["ams"] if c["id"] != "F6.slicer"} == \
+        {"PASS"}
+    part = next(c for c in flat["assembly"]["ams"] if c["id"] == "F4.color_partition")
+    assert part["measured"]["groove_volume_mm3"] == pytest.approx(
+        sum(c.area for c in cells.of(GAP)) * SKIN)
+    assert flat["regions"]["gap"]["area_mm2"] > 0
+    # No glue route: the record says why.
+    assert flat["glue"]["built"] is False
+    assert "thin_lines: gap; 1 cut at 0.41 mm" in flat["glue"]["reason"]
+    assert flat["required_checks"] == sorted(COLORED_REQUIRED_CHECKS - GLUE_ONLY_CHECKS)
+    assert not any(b["route"] == "glue" for b in flat["bodies"])
+
+
+def test_the_groove_is_empty_from_the_skin_floor_up_and_clipped_to_the_model(grooved):
+    _, root, _, flat, cells = grooved
+    groove = shapely.union_all(cells.of(GAP))
+    # Clipped to the model: the groove lies inside the gridded S.
+    assert groove.difference(cells.silhouette).area == 0
+    inner = groove.buffer(-1e-4)
+    z0 = THICKNESS - SKIN
+    for b in flat["bodies"]:
+        mesh = _stl_mesh(root / "out" / b["file"])
+        c = mesh.triangles_center
+        inside = shapely.contains_xy(inner, c[:, 0], c[:, 1])
+        if b["role"] == "base":
+            assert inside.any() and (c[inside, 2] <= z0 + 1e-5).all()
+        else:
+            assert not inside.any(), b["name"]     # no inlay covers the groove
+    # Its width, area / length as for a long strip, is about gap_width_mm.
+    parts = list(getattr(groove, "geoms", [groove]))
+    g = max(parts, key=lambda p: p.area)
+    length = (g.length + math.sqrt(g.length ** 2 - 16 * g.area)) / 4
+    assert g.area / length == pytest.approx(0.41, abs=0.03)
+
+
+def test_top_png_shows_the_groove_in_the_display_color(grooved):
+    _, root, rec, flat, _ = grooved
+    im = np.asarray(Image.open(root / "out" / "top.png").convert("RGB"))
+    p = PREVIEW_SCALE
+    row = int(((LINE_ROWS[0] + LINE_ROWS[1]) / 2) * p)
+    cols = [int(c * p) for c in (60, 95, 130)]
+    for col in cols:
+        assert tuple(im[row, col]) == GAP_DISPLAY_RGB, (row, col)
+        # Above the groove, the host's color shows: the groove is only the line.
+        host = flat["palette"][rec["lines"]["items"][0]["host_final"]]["rgb"]
+        assert list(im[row - 3 * p, col]) == host, (row - 3 * p, col)
+
+
+def test_a_groove_not_in_the_model_is_warned_and_glue_is_built(tmp_path, monkeypatch):
+    # The cut is made to reach no pixel (as when smoothing and the clipping leave nothing
+    # of it): the record warns, has no centre line, and the glue route is built.
     sel = write_sel(tmp_path / "sel", lined_disc())
-    rec = _config_plan(sel, tmp_path / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
-    assert rec["lines"]["mode"] == "gap"
-    with pytest.raises(ColoredFlatError, match="thin_lines gap"):
-        make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
-    assert not (tmp_path / "out").exists()
+    _config_plan(sel, tmp_path / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
+    real = cf.cut_lines
+
+    def nothing(fine, *a, **kw):
+        _, counts, owner = real(fine, *a, **kw)
+        return fine.copy(), tuple(0 for _ in counts), np.full_like(owner, -1)
+    monkeypatch.setattr(cf, "cut_lines", nothing)
+    flat = make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
+    assert flat["lines"]["cut"] == 0 and flat["lines"]["centre_lines"] == []
+    assert any("1 of the plan's 1 cut line(s) are not in the model" in w
+               for w in flat["warnings"])
+    assert flat["glue"]["built"] is True
 
 
 # --- widen lines, Task 5b: the centre lines F3.line_coverage measures ---------------------
@@ -983,3 +1088,113 @@ def test_a_widen_record_gives_each_drawn_lines_centre_line_in_model_mm(lined):
     assert inside.mean() > 0.95
     assert flat["lines"]["drawn"] == len(flat["lines"]["centre_lines"])
 
+
+
+# --- gap lines, spec review of Tasks 3-4: grooves at S's edge -----------------------------
+
+def _sliver_cells():
+    """Real cells with a GAP sliver whose fine pixels have no centre inside S: an 8 x 8 px
+    image at 1 mm per px, supersample 4, fine pixels of image columns 5 to 6 cut (GAP), and
+    S the image box cut at x = 5.1 mm, so S keeps a 0.1 mm strip of them, less than half a
+    fine pixel (0.125 mm)."""
+    s = 4
+    fine = np.zeros((8 * s, 8 * s), np.uint8)
+    fine[:, 5 * s:6 * s] = GAP
+    owner = np.where(fine == GAP, 0, -1).astype(np.int64)
+    _, transform = to_model(shapely.box(0, 0, 8, 8), 8.0)
+    silhouette = shapely.box(0, 0, 5.1, 8)
+    regions = cf.color_regions(fine, s, transform, silhouette, n_colors=1, base_index=0,
+                               thin_width_mm=0.4)
+    cells = cf_color_cells(regions, silhouette, 0)
+    return owner, cells, transform, s
+
+
+def _vertical(x):
+    """A centre line along x = x mm, the whole image height (model mm)."""
+    return (np.array([[x, 0.0], [x, 8.0]]), np.array([[0, 1]]))
+
+
+def test_a_groove_kept_when_its_centre_line_meets_the_groove_cells():
+    owner, cells, transform, s = _sliver_cells()
+    assert GAP in cells.labels
+    assert sum(c.area for c in cells.of(GAP)) == pytest.approx(0.8, abs=1e-4)   # grid snap
+    # The pixel-centre test misses the sliver; its centre line (x 5.05 mm) meets it.
+    assert not cf._line_in_cells(owner, 0, GAP, cells, transform, s)
+    assert cf.grooves_in_model(owner, [_vertical(5.05)], cells, transform, s) == (
+        [True], [False])
+
+
+def test_a_groove_sliver_off_its_centre_line_is_refused():
+    # Quality review, finding 1 (option b): the groove's centre line (x 5.5 mm) lies
+    # outside S, so F3.gap_open would have no sample of it; the sliver is far over the
+    # grid's bound, so the build is refused rather than left unmeasurable.
+    owner, cells, transform, s = _sliver_cells()
+    with pytest.raises(ColoredFlatError, match=r"no recorded cut line's centre line meets "
+                                               r"\(slivers of cut lines 0"):
+        cf.grooves_in_model(owner, [_vertical(5.5)], cells, transform, s)
+
+
+def test_groove_cells_with_no_recorded_groove_are_refused():
+    owner, cells, transform, s = _sliver_cells()
+    with pytest.raises(ColoredFlatError, match="no recorded cut line's centre line meets"):
+        cf.grooves_in_model(np.full_like(owner, -1), [_vertical(5.5)], cells, transform, s)
+    # Without groove cells nothing is in the model, and nothing is refused.
+    cells_no_gap = cf_color_cells(cf.color_regions(
+        np.zeros((32, 32), np.uint8), s, transform, shapely.box(0, 0, 5.1, 8), n_colors=1,
+        base_index=0, thin_width_mm=0.4), shapely.box(0, 0, 5.1, 8), 0)
+    assert cf.grooves_in_model(owner, [_vertical(5.05)], cells_no_gap, transform, s) == (
+        [False], [False])
+
+
+def _edge_line_disc():
+    """lined_disc with its line run left to the disc's edge (image columns 13 to 149 of
+    rows 120 to 122; the disc's edge on row 121 is at x 12.5), so the groove's round end
+    reaches past the mask into smooth_labels' filled border."""
+    img = lined_disc()
+    (r0, r1), (_, c1) = LINE_ROWS, LINE_COLS
+    img[r0:r1, 13:c1] = img[r0, c1 - 1]
+    return img
+
+
+def test_a_groove_past_the_mask_edge_is_clipped_to_the_model(tmp_path):
+    sel = write_sel(tmp_path / "sel", _edge_line_disc())
+    rec = _config_plan(sel, tmp_path / "colors", b"thin_lines: gap\n",
+                       width_mm=LINED_WIDTH_MM)
+    assert [it["cut"] for it in rec["lines"]["items"]] == [True]
+    captured = {}
+    real_regions, real_cells = cf.color_regions, cf.color_cells
+
+    def regions(fine, s, transform, silhouette, **kw):
+        captured.update(fine=np.array(fine), s=s, transform=transform, S=silhouette)
+        captured["regions"] = r = real_regions(fine, s, transform, silhouette, **kw)
+        return r
+
+    def cells(*a, **kw):
+        captured["cells"] = c = real_cells(*a, **kw)
+        return c
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "color_regions", regions)
+        mp.setattr(cf, "color_cells", cells)
+        flat = make_colored_flat(sel, tmp_path / "colors", tmp_path / "out",
+                                 thickness_mm=3.0)
+    S, t = captured["S"], captured["transform"]
+    cut = apply_transform(fine_regions_px(captured["fine"], captured["s"], labels=[GAP])[GAP],
+                          t)
+    # The cut reaches past S (into the filled border), and the groove is exactly cut x S.
+    assert shapely.difference(cut, S).area > 1e-3
+    groove = shapely.union_all(captured["regions"].gaps)
+    assert shapely.symmetric_difference(groove, shapely.intersection(cut, S)).area < 1e-9
+    assert flat["regions"]["gap"]["area_mm2"] == pytest.approx(groove.area)
+    # No cell and no body lies outside S (to the storage grid).
+    cells = captured["cells"]
+    grid = cells.grid_mm
+    # Snapping S to the storage grid moves its boundary by at most snap_move_mm: the
+    # cells outside S lie within that tube (tube_area_bound), as F4.color_partition bounds.
+    outside = shapely.difference(shapely.union_all(cells.cells), S).area
+    assert outside <= tube_area_bound([S], snap_move_mm(grid))
+    for b in flat["bodies"]:
+        mesh = _stl_mesh(tmp_path / "out" / b["file"])
+        xy = np.asarray(mesh.vertices)[:, :2]
+        assert shapely.contains_xy(S.buffer(4 * grid + 1e-9), xy[:, 0], xy[:, 1]).all(), \
+            b["name"]
+    assert flat["lines"]["cut"] == 1 and flat["glue"]["built"] is False

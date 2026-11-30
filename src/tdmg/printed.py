@@ -99,9 +99,15 @@ CUSTOM = "Custom"            # OrcaSlicer's feature name for the start and end c
 # research/verification/2026-11-10-thin-walls/. Any other feature that extrudes (a brim,
 # skirt, support, prime tower or one not seen yet) makes the G-code unsupported, since its
 # plastic is not the model's.
+# "Bridge" (added 2026-11-30, gap lines): seen in the pinned OrcaSlicer's face-down G-code
+# of the roadie-thanksgiving gap model, printed over the grooves (one section, layer 4, 47
+# moves; research/verification/2026-11-22-thin-line-print/README.md, addendum of
+# 2026-11-24). It is the model's: OrcaSlicer v2.5.0 names erBridgeInfill "Bridge"
+# (src/libslic3r/ExtrusionEntity.cpp lines 705-706) and gives it to a non-internal bridge
+# surface of the model (src/libslic3r/Fill/Fill.cpp lines 988-992).
 MODEL_FEATURES = frozenset({"Outer wall", "Inner wall", "Gap infill", "Sparse infill",
                             "Internal solid infill", "Top surface", "Bottom surface",
-                            "Internal Bridge"})
+                            "Internal Bridge", "Bridge"})
 # The G-commands read, each seen in the pinned OrcaSlicer's G-code for the A1 profile (the
 # owner's runs, the bridge controls and the review's hair cases): moves and arcs, the XY
 # plane, millimetres, homing and bed levelling (start code), absolute positioning and
@@ -187,8 +193,18 @@ Z_SIG_DIGITS = 6
 # slicer's own, and a printed E within E_ROUND_MM. Precision of the format, not thresholds.
 XY_ROUND_MM = 0.5e-3
 E_ROUND_MM = 0.5e-5
-# Bridges are extruded as round beads of the line width (OrcaSlicer v2.5.0
-# Flow::mm3_per_mm); every other model feature as a rectangle with round ends.
+# Internal bridges are extruded as round beads of the line width (OrcaSlicer v2.5.0
+# Flow::mm3_per_mm); every other model feature as a rectangle with round ends, "Bridge"
+# included. In v2.5.0 a bridge's flow is LayerRegion::bridging_flow
+# (src/libslic3r/LayerRegion.cpp lines 58-85, called from Fill/Fill.cpp lines 1068-1073):
+# a round bead (Flow::bridging_flow) only when the bridge is thick, else the normal
+# rectangle bead with the bridge flow ratio. Thick is thick_internal_bridges for an
+# internal bridge and thick_bridges for a "Bridge"; their defaults (PrintConfig.cpp lines
+# 2416-2432) are true and false, the pinned profile sets neither, and its G-code says
+# thick_bridges = 0, thick_internal_bridges = 1, bridge_flow = 1. Measured on that
+# face-down G-code: Bridge's written E is 0.980 times the rectangle bead's (the
+# filament_flow_ratio 0.98) and 0.557 times the round bead's. A profile with thick_bridges
+# on would write a round bead's E for Bridge, which _check_amount refuses (UNKNOWN).
 BRIDGE_FEATURES = frozenset({"Internal Bridge"})
 # M-codes that change where plastic goes or how much, none of which the pinned slicer
 # writes for this profile: steps per mm (M92), volumetric extrusion (M200), firmware

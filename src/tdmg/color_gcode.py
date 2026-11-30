@@ -105,6 +105,20 @@ inside its z range, Task 2's rule (measure_slicing.expected_sets).
   F3.edge_coverage). A narrow line the
   slicer leaves out otherwise shows only as that tool's F3.edge_coverage warning (the
   owner's roadie-thanksgiving print, 2026-11-22: the 0.41 mm red lines did not print).
+- F3.gap_open (thin_lines gap, docs/plans/2026-11-23-gap-lines.md, Task 4), only when the
+  model has grooves (colored.json lines.centre_lines under mode "gap"; Grooves) and then
+  required: on every skin layer (mid-height inside the skin's z range), each groove's
+  centre line, clipped to that layer's grooves (the model's full outline, the base body's
+  section below or above the skin, less the union of the bodies' sections on the layer)
+  and sampled every EDGE_SAMPLE_MM (tdmg.printed.graph_samples with that domain), must be
+  at least need = max(half the groove's width - the allowance, 0) from every tool's
+  plastic on the layer, and never covered (_gap_open). Why a check of its own (Task 4
+  step 1, tests/test_color_gcode.py
+  test_edge_overprint_on_plastic_across_a_groove): the section has the groove cut out,
+  so the required F3.edge_overprint measures plastic in it as plastic outside the model,
+  but its worst is at most half the groove's width, so it FAILs a filled groove only of
+  0.4 mm (twice the allowance) or more; at 0.3 mm it is only UNKNOWN, and at 0.2 mm the
+  filled groove PASSes. F3.gap_open FAILs any sample covered.
 - Information only, status UNKNOWN (as R1 keeps F3.thin_regions): F6.color_waste (flush
   from the FLUSH blocks and prime tower from its extrusion, in mm3 with the pinned
   profile's filament diameter, per tool and per change, with the M620.10 L words),
@@ -213,6 +227,49 @@ LINE_HOW = ("Each drawn line's centre line (colored.json lines.centre_lines, the
             "hold the host are the line's. ")
 
 
+# thin_lines gap, Task 4 (docs/plans/2026-11-23-gap-lines.md): the grooves stay open,
+# present and required only for a plan whose colored.json records grooves in the model.
+GAP_OPEN = "F3.gap_open"
+GAP_NOTE = ("Required for PRINTABLE when the model has grooves (thin_lines gap; "
+            "docs/plans/2026-11-23-gap-lines-design.md, item 6). No new number: the "
+            "allowance is F3's.")
+GAP_HOW = ("Each groove's centre line (colored.json lines.centre_lines under mode gap), on "
+           "every skin layer (mid-height inside {skin}), clipped to that layer's grooves "
+           "(the model's outline less every body's section) and sampled every {sample:g} "
+           "mm, the model placed as for F6.tool_placement: each sample must be at least "
+           "need = max(half the groove width ({half:g} mm) - the allowance (the "
+           "tolerance, plus elefant_foot_compensation on the first layer), 0) from every "
+           "tool's plastic (beads of their stated widths) and never covered. PASS when "
+           "every sample less the sampling bound ({bound:g} mm) is above 0 and at least "
+           "need, FAIL when a sample is covered or nearer than need, UNKNOWN in between or "
+           "when a groove has no sample in a groove on any skin layer. ")
+
+
+@dataclass(frozen=True, eq=False)
+class GrooveLine:
+    """A groove's centre line as F3.gap_open measures it, in the face's model mm.
+
+    item: its index in the plan's lines.items; host: the palette index of the color it
+    is cut in (the plan item's host_final); points_mm (n, 2) and edges (m, 2): the centre
+    line (tdmg.color_lines.centre_line, mapped to model mm by tdmg.colored_flat);
+    mirror_x: None face up, else the face-down turn's x0 + x1, as CentreLine's."""
+    item: int
+    host: int
+    points_mm: np.ndarray
+    edges: np.ndarray
+    mirror_x: float | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class Grooves:
+    """The model's grooves for one face: width_mm (gap_width_mm, every groove's width),
+    skin_z (lo, hi), the skin's z range in this face's frame (the grooves' depth), and
+    lines (GrooveLine)."""
+    width_mm: float
+    skin_z: tuple[float, float]
+    lines: tuple[GrooveLine, ...]
+
+
 @dataclass(frozen=True, eq=False)
 class CentreLine:
     """A drawn line's centre line as F3.line_coverage measures it, in the face's model mm.
@@ -266,12 +323,15 @@ def f3_note(check_id: str) -> str:
     return F3_REQUIRED_NOTE if required else F3_WARNING_NOTE
 
 
-def required_check_ids(tools: int, lines: bool = False) -> frozenset[str]:
+def required_check_ids(tools: int, lines: bool = False, gaps: bool = False
+                       ) -> frozenset[str]:
     """Every check of color_slice_checks that PRINTABLE requires, for a plan of this many
-    tools: GATED_CHECK_IDS and f3_required_ids, and LINE_COVERAGE when the model has drawn
-    lines (lines). The INFO_CHECK_IDS are not required."""
+    tools: GATED_CHECK_IDS and f3_required_ids, LINE_COVERAGE when the model has drawn
+    lines (lines), and GAP_OPEN when it has grooves (gaps). The INFO_CHECK_IDS are not
+    required."""
     return frozenset((*GATED_CHECK_IDS, *f3_required_ids(tools),
-                      *((LINE_COVERAGE,) if lines else ())))
+                      *((LINE_COVERAGE,) if lines else ()),
+                      *((GAP_OPEN,) if gaps else ())))
 
 
 @dataclass(frozen=True)
@@ -683,8 +743,8 @@ def _unknown(check_id: str, reason: str, threshold=None, rule=None) -> CheckResu
     return CheckResult(check_id, "UNKNOWN", None, threshold, rule, f"not measured: {reason}")
 
 
-def _all_unknown(reason: str, n: int, setup: Setup, lines: bool = False
-                 ) -> list[CheckResult]:
+def _all_unknown(reason: str, n: int, setup: Setup, lines: bool = False,
+                 gaps: bool = False) -> list[CheckResult]:
     threshold, _ = _f3_base(setup)
     f3_rule = {cid: (None, None) if cid == F3_SLICE_CHECK_IDS[0] else (threshold,
                                                                        TOLERANCE_RULE)
@@ -700,6 +760,8 @@ def _all_unknown(reason: str, n: int, setup: Setup, lines: bool = False
             for t in range(n) for cid in F3_SLICE_CHECK_IDS]
     if lines:
         out.append(_line_unknown(reason, threshold))
+    if gaps:
+        out.append(_gap_unknown(reason, threshold))
     out += [CheckResult(cid, "UNKNOWN", None, None, None, f"not measured: {reason}; "
                         + INFO_NOTE) for cid in INFO_CHECK_IDS]
     return out
@@ -710,17 +772,26 @@ def _line_unknown(reason: str, threshold: dict) -> CheckResult:
                        f"not measured: {reason}; {LINE_NOTE}")
 
 
+def _gap_unknown(reason: str, threshold: dict) -> CheckResult:
+    return CheckResult(GAP_OPEN, "UNKNOWN", None, threshold, TOLERANCE_RULE,
+                       f"not measured: {reason}; {GAP_NOTE}")
+
+
 def color_slice_checks(gcode: bytes | None, shells: Sequence[Shell], setup: Setup,
                        statistics: dict | None = None,
                        not_measured: str | None = None, *,
-                       lines: Sequence[CentreLine] = ()) -> tuple[list[CheckResult], dict]:
+                       lines: Sequence[CentreLine] = (),
+                       grooves: Grooves | None = None) -> tuple[list[CheckResult], dict]:
     """The multicolor checks for one face's G-code against its bodies, and their record.
 
     Returns, in order: F6.color_changes, F6.tool_placement, F6.filaments_used; the three
     silhouette F3 checks (R1's ids); the per-tool F3 checks (per tool, R1's order);
     F3.line_coverage, only when lines (the model's drawn lines, in this face's model mm;
-    _line_coverage) is not empty; and F6.color_waste, F6.color_time, F6.color_filament
-    (information). The required ones are required_check_ids(len(shells), bool(lines)).
+    _line_coverage) is not empty; F3.gap_open, only when grooves (the model's grooves in
+    this face's frame; _gap_open) has lines; and F6.color_waste, F6.color_time,
+    F6.color_filament (information). The required ones are
+    required_check_ids(len(shells), bool(lines), has_grooves), has_grooves meaning
+    grooves is given and has lines.
     A line whose index is no shell's is refused (ValueError). statistics is the
     parsed plate_1.statistics.json, for information only (None if absent).
 
@@ -734,6 +805,7 @@ def color_slice_checks(gcode: bytes | None, shells: Sequence[Shell], setup: Setu
     fmap = filament_map(shells)            # check_shells refuses a malformed plan
     n = len(shells)
     lines = list(lines)
+    has_gaps = grooves is not None and bool(grooves.lines)
     indices = [s.index for s in shells]
     for ln in lines:
         if ln.index not in indices:
@@ -755,7 +827,7 @@ def color_slice_checks(gcode: bytes | None, shells: Sequence[Shell], setup: Setu
             reason = f"analysis error: {type(err).__name__}: {err}"
     if reason is not None:
         record["reason"] = reason
-        return _all_unknown(reason, n, setup, bool(lines)), record
+        return _all_unknown(reason, n, setup, bool(lines), has_gaps), record
     sets = layer_sets(mc.layers, shells)
     area = math.pi * setup.flow.filament_diameter_mm ** 2 / 4
     record.update(
@@ -770,16 +842,17 @@ def color_slice_checks(gcode: bytes | None, shells: Sequence[Shell], setup: Setu
         toolchanges=[c.as_dict(area) for c in mc.toolchanges])
     checks = [_color_changes(mc, sets, statistics), None, _filaments_used(mc, shells)]
     try:
-        placement, f3, tool_f3, line_f3, geometry = _geometry(mc, shells, sets, setup,
-                                                              lines)
+        placement, f3, tool_f3, line_f3, geometry = _geometry(
+            mc, shells, sets, setup, lines, grooves if has_gaps else None)
     except Exception as err:     # noqa: BLE001 - any failure is UNKNOWN, never a PASS
         why = (f"the G-code cannot be measured: {err}" if isinstance(err, UnsupportedGcode)
                else f"analysis error: {type(err).__name__}: {err}")
-        unknown = _all_unknown(why, n, setup, bool(lines))
+        unknown = _all_unknown(why, n, setup, bool(lines), has_gaps)
         placement = unknown[1]
         f3 = unknown[3:6]
         tool_f3 = unknown[6:6 + 3 * n]
-        line_f3 = unknown[6 + 3 * n:6 + 3 * n + 1] if lines else []
+        extra = int(bool(lines)) + int(has_gaps)
+        line_f3 = unknown[6 + 3 * n:6 + 3 * n + extra]
         geometry = {"reason": why}
     checks[1] = placement
     record["silhouette"] = geometry.get("silhouette")
@@ -917,11 +990,12 @@ def _mesh(shell: Shell) -> trimesh.Trimesh:
 
 
 def _geometry(mc: Multicolor, shells: list[Shell], sets: list[list[int]],
-              setup: Setup, lines: Sequence[CentreLine] = ()
+              setup: Setup, lines: Sequence[CentreLine] = (),
+              grooves: Grooves | None = None
               ) -> tuple[CheckResult, list[CheckResult], list[CheckResult],
                          list[CheckResult], dict]:
-    """F6.tool_placement, the silhouette F3, the per-tool F3, F3.line_coverage (a list of
-    one, or empty without lines), and their record."""
+    """F6.tool_placement, the silhouette F3, the per-tool F3, F3.line_coverage and
+    F3.gap_open (in a list: each one only with lines or grooves), and their record."""
     n = len(shells)
     threshold, _ = _f3_base(setup)
     first_mm, tol_mm = threshold["first_layer_mm"], threshold["other_layers_mm"]
@@ -954,6 +1028,9 @@ def _geometry(mc: Multicolor, shells: list[Shell], sets: list[list[int]],
     alignment = Alignment(PLACEMENT_ANGLE, centre, setup.plate.centre)
     line_f3 = [_line_coverage(list(lines), shells, sections, printed, zs, alignment,
                               threshold)] if lines else []
+    if grooves is not None:
+        line_f3.append(_gap_open(grooves, meshes, silhouette, printed, mc.layers,
+                                 alignment, threshold))
     return placement, f3, tool_f3, line_f3, {"silhouette": sil_record,
                                              "tools": tool_records}
 
@@ -1069,6 +1146,46 @@ def _placed(mc, sections, silhouette, sets, zs, last_h, centre, top, setup, thre
     return placement, tool_f3, records
 
 
+def _place(at, mirror_x: float | None, alignment: Alignment) -> dict:
+    """A sample's place for a check's worst: in this face's model mm, in colored.json's
+    face-up frame (mirror_x - x face down; CentreLine, GrooveLine) and on the bed."""
+    at_model = [float(at[0]), float(at[1])]
+    return {"at_model_mm": at_model,
+            "at_colored_mm": (at_model if mirror_x is None
+                              else [mirror_x - at_model[0], at_model[1]]),
+            "at_bed_mm": [float(v) for v in alignment.to_bed(np.asarray(at)[None, :])[0]]}
+
+
+def _where(w: dict) -> str:
+    """The place of a worst (_place) as a note writes it."""
+    return (f"at model {_xy(w['at_model_mm'])} mm (colored.json {_xy(w['at_colored_mm'])} "
+            f"mm, bed {_xy(w['at_bed_mm'])} mm)")
+
+
+def _status_note(how: str, n_bad: int, bad: str, near: str | None, where: str,
+                 unmeasured: list[str], passed: str) -> tuple[str, str]:
+    """F3.line_coverage's and F3.gap_open's status and note: FAIL with n_bad samples (bad
+    says what they are) and where, plus any unmeasured; else UNKNOWN with the unmeasured
+    and the near text (samples within the sampling bound), if any; else PASS (passed,
+    and where when there is one)."""
+    if n_bad:
+        return "FAIL", how + f"{n_bad} {bad}; " + where + "".join(
+            f"; {u}" for u in unmeasured) + ". "
+    if near or unmeasured:
+        return "UNKNOWN", how + "; ".join([*unmeasured, *([near] if near else [])]) + ". "
+    return "PASS", how + passed + (f"; {where}" if where else "") + ". "
+
+
+def _gaps_split(sample_sets: list, printed) -> list[np.ndarray]:
+    """gaps (tdmg.printed) of several sample sets (bed mm) against one footprint, in one
+    call: the sets concatenated, then split back."""
+    lengths = [len(s) for s in sample_sets]
+    if not sum(lengths):
+        return [np.zeros(0) for _ in sample_sets]
+    d = gaps(np.concatenate([np.asarray(s).reshape(-1, 2) for s in sample_sets]), printed)
+    return np.split(d, np.cumsum(lengths)[:-1])
+
+
 def _line_coverage(lines: list[CentreLine], shells: list[Shell], sections: list,
                    printed: list, zs: list[float], alignment: Alignment,
                    threshold: dict) -> CheckResult:
@@ -1083,6 +1200,7 @@ def _line_coverage(lines: list[CentreLine], shells: list[Shell], sections: list,
     Because the edges are clipped to the section before sampling, the clipping's end
     points are samples, so the sampling bound holds up to the section's boundary and a
     piece inside it shorter than the spacing is measured too (Codex review of Task 5b).
+    On each layer the lines of one tool are measured in one gaps call (_gaps_split).
 
     Why the host's layers (found on the real roadie-thanksgiving rebuild, 2026-11-23): a
     line in the base's color lies in the base body on every layer, and below the inlays
@@ -1090,18 +1208,32 @@ def _line_coverage(lines: list[CentreLine], shells: list[Shell], sections: list,
     is not a feature (at 0.6 mm the line itself printed on the top layers)."""
     first_mm, tol_mm = threshold["first_layer_mm"], threshold["other_layers_mm"]
     tool_of = {s.index: t for t, s in enumerate(shells)}
+    tools = [tool_of[ln.index] for ln in lines]
+    hosts = [tool_of.get(ln.host) for ln in lines]
+    # Each line's samples on each layer it is measured on, then the distances, one gaps
+    # call per layer and tool.
+    found: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+    for k in range(len(zs)):
+        by_tool: dict[int, list[tuple[int, np.ndarray]]] = {}
+        for i, ln in enumerate(lines):
+            if hosts[i] is None or sections[k][hosts[i]].is_empty:
+                continue
+            samples = graph_samples(ln.points_mm, ln.edges, sections[k][tools[i]])
+            if len(samples):
+                by_tool.setdefault(tools[i], []).append((i, samples))
+        for t, batch in by_tool.items():
+            ds = _gaps_split([alignment.to_bed(s) for _, s in batch], printed[t][k])
+            for (i, samples), d in zip(batch, ds, strict=True):
+                found[i, k] = samples, d
     rows, worst, over, near, unmeasured = [], None, 0, 0, []
-    for ln in lines:
-        t, host = tool_of[ln.index], tool_of.get(ln.host)
+    for i, ln in enumerate(lines):
+        t, host = tools[i], hosts[i]
         total = len(graph_samples(ln.points_mm, ln.edges))
         layers, line_max, measured_n = [], None, 0
         for k in range(len(zs)):
-            if host is None or sections[k][host].is_empty:
+            if (i, k) not in found:
                 continue
-            samples = graph_samples(ln.points_mm, ln.edges, sections[k][t])
-            if not len(samples):
-                continue
-            d = gaps(alignment.to_bed(samples), printed[t][k])
+            samples, d = found[i, k]
             allowance = first_mm if k == 0 else tol_mm
             layers.append(k + 1)
             measured_n += len(d)
@@ -1132,37 +1264,126 @@ def _line_coverage(lines: list[CentreLine], shells: list[Shell], sections: list,
     if worst is not None:
         _, ln, t, k, gap, allowance, at = worst
         finite = not math.isinf(gap)
-        at_model = [float(at[0]), float(at[1])]
         measured["worst"] = w = {
             "item": ln.item, "index": ln.index, "tool": t, "layer": k + 1, "z": zs[k],
             "gap_mm": float(gap) if finite else None, "allowance_mm": allowance,
-            "at_model_mm": at_model,
-            "at_colored_mm": (at_model if ln.mirror_x is None
-                              else [ln.mirror_x - at_model[0], at_model[1]]),
-            "at_bed_mm": [float(v) for v in alignment.to_bed(at[None, :])[0]],
-            "printed_on_layer": finite}
+            **_place(at, ln.mirror_x, alignment), "printed_on_layer": finite}
         dist = (f"{gap:.3f} mm from T{t}'s plastic" if finite else
                 f"not printed (T{t} prints nothing on layer {k + 1})")
         where = (f"the worst sample of items[{ln.item}] (T{t}) is {dist} on layer {k + 1} "
-                 f"(z {zs[k]:g} mm), against {allowance:g} mm, at model "
-                 f"{_xy(w['at_model_mm'])} mm (colored.json {_xy(w['at_colored_mm'])} mm, "
-                 f"bed {_xy(w['at_bed_mm'])} mm)")
-    if over:
-        status = "FAIL"
-        note = how + f"{over} sample(s) over the allowance; " + where + "".join(
-            f"; {u}" for u in unmeasured) + ". "
-    elif near or unmeasured:
-        status = "UNKNOWN"
-        parts = [*unmeasured]
-        if near:
-            parts.append(f"within sampling uncertainty: {near} sample(s) within "
-                         f"{COVERAGE_BOUND_MM:g} mm of the allowance; {where}")
-        note = how + "; ".join(parts) + ". "
-    else:
-        status = "PASS"
-        note = how + "Every sample is covered" + (f"; {where}" if where else "") + ". "
+                 f"(z {zs[k]:g} mm), against {allowance:g} mm, {_where(w)}")
+    status, note = _status_note(
+        how, over, "sample(s) over the allowance",
+        (f"within sampling uncertainty: {near} sample(s) within {COVERAGE_BOUND_MM:g} mm "
+         f"of the allowance; {where}") if near else None,
+        where, unmeasured, "Every sample is covered")
     return CheckResult(LINE_COVERAGE, status, measured, threshold, TOLERANCE_RULE,
                        note + LINE_NOTE)
+
+
+def _full_outline(meshes: list[trimesh.Trimesh], skin_z: tuple[float, float]):
+    """The model's whole outline for F3.gap_open: the base body's section at the middle
+    of its z range's larger part outside the skin, where the base is the whole outline
+    (below the skin face up, above it face down)."""
+    lo, hi = skin_z
+    v = np.asarray(meshes[0].vertices)
+    z_min, z_max = float(v[:, 2].min()), float(v[:, 2].max())
+    z = (z_min + lo) / 2 if lo - z_min >= z_max - hi else (hi + z_max) / 2
+    return model_section(meshes[0], z)
+
+
+def _gap_open(grooves: Grooves, meshes: list, silhouette: list, printed: list,
+              layers: list, alignment: Alignment, threshold: dict) -> CheckResult:
+    """F3.gap_open (GAP_HOW; module docstring): per skin layer, each groove's samples in
+    that layer's grooves (the full outline less the union of the bodies' sections:
+    graph_samples with that domain) against every tool's footprint on the layer (gaps,
+    the nearest tool's; one gaps call per layer and tool for all grooves, _gaps_split).
+    A sample covered, or nearer than need = max(half width - allowance, 0), FAILs; one
+    within COVERAGE_BOUND_MM (the sampling bound, so between samples) of that UNKNOWN.
+    The worst is the sample furthest below need. Not sampled: where a counted groove's
+    centre line leaves the model's outline S while a sliver of its cut stays inside S
+    (tdmg.colored_flat.grooves_in_model counts the groove by its centre line); plastic
+    there is held only to F3.edge_overprint's allowance. meshes[0] is the base, which
+    _full_outline reads: color_slice_checks has already refused shells that are not the
+    base first (filament_map, tdmg.threemf.check_shells)."""
+    first_mm, tol_mm = threshold["first_layer_mm"], threshold["other_layers_mm"]
+    lo, hi = grooves.skin_z
+    half = grooves.width_mm / 2
+    full = _full_outline(meshes, grooves.skin_z)
+    skin = [k for k, lay in enumerate(layers) if lo < lay.mid_z < hi]
+    found: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for k in skin:
+        domain = shapely.difference(full, silhouette[k])
+        sets = [graph_samples(g.points_mm, g.edges, domain) for g in grooves.lines]
+        if not any(len(s) for s in sets):
+            continue
+        bed = [alignment.to_bed(s) if len(s) else s for s in sets]
+        by_tool = [_gaps_split(bed, printed[t][k]) for t in range(len(printed))]
+        for i, samples in enumerate(sets):
+            if len(samples):
+                stack = np.stack([by_tool[t][i] for t in range(len(printed))])
+                found[i, k] = samples, stack.min(axis=0), stack.argmin(axis=0)
+    rows, worst, failing, near, unmeasured = [], None, 0, 0, []
+    for i, g in enumerate(grooves.lines):
+        measured_layers, line_min, measured_n, nearest = [], None, 0, None
+        for k in skin:
+            if (i, k) not in found:
+                continue
+            samples, d, tool = found[i, k]
+            allowance = first_mm if k == 0 else tol_mm
+            need = max(half - allowance, 0.0)
+            # Bad: plastic covers the sample (0) or comes nearer than need. Unsure: not
+            # bad, but plastic between samples (up to COVERAGE_BOUND_MM nearer) could be:
+            # below need, or touching it when need is 0.
+            bad = (d == 0) | (d < need)
+            low = d - COVERAGE_BOUND_MM
+            unsure = ~bad & ((low < need) | (low <= 0))
+            failing += int(bad.sum())
+            near += int(unsure.sum())
+            measured_layers.append(k + 1)
+            measured_n += len(d)
+            j = int(np.argmin(d - need))
+            if line_min is None or d[j] < line_min:
+                line_min, nearest = float(d[j]), int(tool[j])
+            if worst is None or d[j] - need < worst[0]:
+                worst = (d[j] - need, g, int(tool[j]), k, float(d[j]), need, allowance,
+                         samples[j])
+        if not measured_layers:
+            unmeasured.append(f"items[{g.item}] has no sample in a groove on any skin "
+                              "layer")
+        rows.append({"item": g.item, "host": g.host, "samples_measured": measured_n,
+                     "layers": measured_layers,
+                     "min_distance_mm": (None if line_min is None or math.isinf(line_min)
+                                         else line_min),
+                     "nearest_tool": nearest})
+    measured = {"width_mm": grooves.width_mm, "half_width_mm": half,
+                "skin_z_mm": [float(lo), float(hi)], "skin_layers": [k + 1 for k in skin],
+                "sample_mm": EDGE_SAMPLE_MM, "sampling_bound_mm": COVERAGE_BOUND_MM,
+                "alignment": alignment.as_dict(), "grooves": rows,
+                "samples_failing": failing, "samples_within_sampling_bound": near,
+                "worst": None}
+    how = GAP_HOW.format(skin=f"z {lo:g} to {hi:g} mm", sample=EDGE_SAMPLE_MM, half=half,
+                         bound=COVERAGE_BOUND_MM)
+    where = ""
+    if worst is not None:
+        _, g, t, k, dist, need, allowance, at = worst
+        finite = not math.isinf(dist)
+        measured["worst"] = w = {
+            "item": g.item, "tool": t, "layer": k + 1, "z": layers[k].z,
+            "distance_mm": dist if finite else None, "need_mm": need,
+            "allowance_mm": allowance, **_place(at, g.mirror_x, alignment)}
+        what = (f"covered by T{t}'s plastic" if finite and dist <= 0 else
+                f"{dist:.3f} mm from T{t}'s plastic" if finite else
+                "with no plastic on the layer")
+        where = (f"the worst sample of items[{g.item}] is {what} on layer {k + 1} (z "
+                 f"{layers[k].z:g} mm), against a need of {need:.3f} mm, {_where(w)}")
+    status, note = _status_note(
+        how, failing, "sample(s) covered or nearer than the need",
+        (f"within sampling uncertainty: {near} sample(s) within {COVERAGE_BOUND_MM:g} mm "
+         f"of the need; {where}") if near else None,
+        where, unmeasured, "Every groove is open")
+    return CheckResult(GAP_OPEN, status, measured, threshold, TOLERANCE_RULE,
+                       note + GAP_NOTE)
 
 
 def _xy(point) -> str:

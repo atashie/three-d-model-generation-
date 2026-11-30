@@ -18,14 +18,14 @@ from pathlib import Path
 
 import pytest
 import test_slice
-from selection_fixtures import lined_disc
+from selection_fixtures import LINE_COLS, LINE_ROWS, lined_disc
 from test_colored_flat import LINED_WIDTH_MM, _config_plan, write_plan, write_sel
 from typer.testing import CliRunner
 
 import tdmg.color_slicing as cs
 from tdmg.checks import CheckResult
 from tdmg.cli import app
-from tdmg.color_gcode import LINE_COVERAGE, required_check_ids
+from tdmg.color_gcode import GAP_OPEN, LINE_COVERAGE, required_check_ids
 from tdmg.colored_flat import make_colored_flat
 from tdmg.orca_input import turn_over
 from tdmg.records import canonical_json
@@ -1213,3 +1213,224 @@ def test_a_changed_centre_line_is_a_rebuild_difference(lined_colored):
     rec["lines"]["centre_lines"][0]["points_mm"][0][0] += 0.5
     why = compare_file("colored_flat", "colored.json", raw, json.dumps(rec).encode())
     assert why is not None and "lines.centre_lines" in why, why
+
+
+# --- gap lines, Task 4: F3.gap_open on each face, and no F3.line_coverage -----------------
+
+
+@pytest.fixture(scope="module")
+def grooved_colored(tmp_path_factory):
+    """A tdmg flat --colors folder of a thin_lines gap plan with one groove in the model."""
+    root = tmp_path_factory.mktemp("grooved")
+    sel = write_sel(root / "sel", lined_disc())
+    _config_plan(sel, root / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=3.0)
+    assert rec["lines"]["mode"] == "gap" and rec["lines"]["cut"] == 1
+    return root / "out"
+
+
+@pytest.fixture
+def grooved_folder(grooved_colored, tmp_path):
+    out = tmp_path / "grooved"
+    shutil.copytree(grooved_colored, out)
+    return out
+
+
+def test_a_grooved_model_requires_gap_open_and_not_line_coverage(grooved_colored, orca,
+                                                                  tmp_path):
+    rec = _run(grooved_colored, tmp_path / "s", orca())
+    n = len(rec["filament_map"])
+    for face in ("up", "down"):
+        f = rec["faces"][face]
+        ids = [c["id"] for c in f["checks"]]
+        assert ids.count(GAP_OPEN) == 1 and LINE_COVERAGE not in ids
+        assert GAP_OPEN in f["required_checks"]
+        assert LINE_COVERAGE not in f["required_checks"]
+        assert set(required_check_ids(n, gaps=True)) <= set(f["required_checks"])
+        (c,) = [c for c in f["checks"] if c["id"] == GAP_OPEN]
+        assert c["status"] == "UNKNOWN" and f["verdict"] == "NOT CERTIFIED"
+
+
+def test_the_grooves_are_read_and_turned_for_face_down(grooved_colored):
+    record, _, files = cs.read_colored(grooved_colored)
+    shells = cs.ams_shells(record, files)
+    assert cs.centre_lines_of(record, shells) == []        # no plastic to cover
+    up = cs.grooves_of(record, shells)
+    (row,) = record["lines"]["centre_lines"]
+    (g,) = up.lines
+    assert (g.item, g.host, g.mirror_x) == (row["item"], row["host"], None)
+    assert g.points_mm.tolist() == row["points_mm"] and g.edges.tolist() == row["edges"]
+    assert up.width_mm == record["lines"]["width_mm"] == 0.41
+    params = record["identity"]["params"]
+    t, d = params["thickness_mm"], params["skin_mm"]["value"]
+    assert up.skin_z == (t - d, t)
+    down = cs.turned_grooves(up, shells)
+    x = [float(v) for s in shells for v in s.vertices[:, 0]]
+    mirror = min(x) + max(x)
+    (dg,) = down.lines
+    assert dg.mirror_x == mirror
+    assert dg.points_mm[:, 0].tolist() == (mirror - g.points_mm[:, 0]).tolist()
+    assert down.skin_z == pytest.approx((0.0, d)) and down.width_mm == up.width_mm
+    # Without a gap block there are no grooves.
+    assert cs.grooves_of({"lines": None} | {k: v for k, v in record.items()
+                                            if k != "lines"}, shells) is None
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda b: b.update(cut=2), "lines.cut"),
+    (lambda b: b["centre_lines"][0].update(index=0), "must hold exactly"),
+    (lambda b: b["centre_lines"][0].update(points_mm=[]), "points_mm"),
+    (lambda b: b["centre_lines"][0].update(edges=[[0, 10 ** 6]]), "edges"),
+    (lambda b: b["centre_lines"][0].update(host=-1), "host"),
+    (lambda b: b.update(width_mm=0), "width_mm"),
+    (lambda b: b.pop("centre_method"), "made before F3.line_coverage"),
+])
+def test_a_malformed_gap_block_is_refused(grooved_folder, tmp_path, orca, change, message):
+    _edit(grooved_folder, _lines_edit(change))
+    _refused(grooved_folder, tmp_path, orca(), message)
+
+
+@pytest.mark.parametrize("skin", [None, 0.0, -0.6, 2.5, 3.0, float("nan"), "0.6", True])
+def test_grooves_need_a_skin_depth_inside_the_thickness(grooved_colored, skin):
+    # Quality review of gap Tasks 3-4, finding 4: a SlicerError, never a KeyError.
+    record, _, files = cs.read_colored(grooved_colored)
+    shells = cs.ams_shells(record, files)
+    record = json.loads(json.dumps(record))
+    params = record["identity"]["params"]
+    if skin is None:
+        del params["skin_mm"]
+    else:
+        params["skin_mm"]["value"] = skin
+    params["thickness_mm"] = 2.5 if skin == 2.5 else params["thickness_mm"]
+    with pytest.raises(SlicerError, match="skin_mm"):
+        cs.grooves_of(record, shells)
+
+
+@pytest.mark.slicer
+@pytest.mark.skipif(not (os.environ.get("TDMG_ORCASLICER_DIR")
+                         and os.environ.get("TDMG_PRUSASLICER_DIR")),
+                    reason="needs both slicers (TDMG_ORCASLICER_DIR, TDMG_PRUSASLICER_DIR)")
+def test_a_grooved_model_keeps_its_groove_open_with_the_real_slicer(grooved_colored,
+                                                                    tmp_path):
+    # Quality review of gap Tasks 3-4, finding 10: lined_disc's 0.41 mm groove, sliced by
+    # the pinned OrcaSlicer on both faces (face down it is bridged over: "Bridge").
+    rec = cs.make_color_slice(grooved_colored, tmp_path / "s", face="both")
+    for face in ("up", "down"):
+        f = rec["faces"][face]
+        (c,) = [c for c in f["checks"] if c["id"] == GAP_OPEN]
+        assert c["status"] == "PASS", (face, c["note"])
+        assert c["measured"]["grooves"][0]["samples_measured"] > 0
+        assert GAP_OPEN in f["required_checks"]
+
+
+@pytest.mark.parametrize("drop", ["params", "identity"])
+def test_grooves_without_the_identitys_params_are_refused(grooved_colored, drop):
+    record, _, files = cs.read_colored(grooved_colored)
+    shells = cs.ams_shells(record, files)
+    record = json.loads(json.dumps(record))
+    if drop == "params":
+        del record["identity"]["params"]
+    else:
+        del record["identity"]
+    with pytest.raises(SlicerError, match="skin_mm"):
+        cs.grooves_of(record, shells)
+
+
+# --- Codex review of gap lines, finding 1: grooves the record does not name -------------
+
+def _no_lines(r):
+    r.pop("lines")
+
+
+def _no_grooves(r):
+    r["lines"].update(cut=0, centre_lines=[])
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (_no_lines, "colored.json records none"),
+    (_no_grooves, "colored.json records none"),
+], ids=["lines removed", "grooves emptied"])
+def test_grooves_in_the_bodies_need_their_record(grooved_folder, tmp_path, orca, change,
+                                                 message):
+    # The bodies (bound by their hashes) have grooves; a colored.json whose lines block
+    # was removed or emptied would switch F3.gap_open off. Refused, nothing written.
+    _edit(grooved_folder, change)
+    _refused(grooved_folder, tmp_path, orca(), message)
+
+
+def test_the_skin_left_open_is_measured_from_the_bodies(grooved_colored, lined_colored,
+                                                        colored):
+    for folder, grooved in ((grooved_colored, True), (lined_colored, False),
+                            (colored, False)):
+        record, _, files = cs.read_colored(folder)
+        shells = cs.ams_shells(record, files)
+        area, bound = cs.open_skin_area(record, shells)
+        assert (area > bound) is grooved, (folder, area, bound)
+    record, _, files = cs.read_colored(grooved_colored)
+    area, _ = cs.open_skin_area(record, cs.ams_shells(record, files))
+    assert area == pytest.approx(record["regions"]["gap"]["area_mm2"], rel=0.02)
+
+
+def test_grooves_recorded_without_open_skin_are_refused(lined_folder, tmp_path, orca):
+    # The reverse: a record that names grooves the bodies do not have.
+    def as_gap(r):
+        r["lines"]["mode"] = "gap"
+        r["lines"]["cut"] = r["lines"].pop("drawn")
+        for row in r["lines"]["centre_lines"]:
+            row.pop("index")
+            row.pop("hex")
+    _edit(lined_folder, as_gap)
+    _refused(lined_folder, tmp_path, orca(), "the bodies leave no skin open")
+
+
+# --- Codex review of gap lines, round 2: every groove in the bodies must be recorded ----
+
+def _two_line_disc():
+    """lined_disc with a second 3 px red line (image rows 160 to 162, columns 50 to 149),
+    inside the brown, apart from the first and from the garnish."""
+    img = lined_disc()
+    img[160:163, 50:150] = img[LINE_ROWS[0], LINE_COLS[0]]
+    return img
+
+
+@pytest.fixture(scope="module")
+def two_grooves(tmp_path_factory):
+    root = tmp_path_factory.mktemp("two-grooves")
+    sel = write_sel(root / "sel", _two_line_disc())
+    # outline_color none: with two lines, red is thin enough to be the outline family.
+    _config_plan(sel, root / "colors", b"thin_lines: gap\noutline_color: none\n",
+                 width_mm=LINED_WIDTH_MM)
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=3.0)
+    assert rec["lines"]["cut"] == 2
+    return root / "out"
+
+
+def test_a_groove_left_out_of_the_record_is_refused(two_grooves, tmp_path, orca):
+    # Codex round 2: one centre_lines entry deleted and cut set to match. The bodies still
+    # have both grooves; the one no recorded centre line reaches is refused.
+    folder = tmp_path / "f"
+    shutil.copytree(two_grooves, folder)
+
+    def drop_one(r):
+        r["lines"]["centre_lines"].pop(1)
+        r["lines"]["cut"] = 1
+    _edit(folder, drop_one)
+    _refused(folder, tmp_path, orca(), "no recorded groove's centre line reaches")
+
+
+def test_both_grooves_recorded_are_accepted(two_grooves):
+    record, _, files = cs.read_colored(two_grooves)
+    shells = cs.ams_shells(record, files)
+    cs.check_grooves_recorded(record, shells, cs.grooves_of(record, shells))
+
+
+def test_a_groove_clipped_at_the_outline_is_accepted(tmp_path):
+    # A groove that runs past the mask's edge (clipped to S) is accounted for by its own
+    # centre line's reach, so a correct build is not refused.
+    from test_colored_flat import _edge_line_disc
+    sel = write_sel(tmp_path / "sel", _edge_line_disc())
+    _config_plan(sel, tmp_path / "colors", b"thin_lines: gap\n", width_mm=LINED_WIDTH_MM)
+    make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
+    record, _, files = cs.read_colored(tmp_path / "out")
+    shells = cs.ams_shells(record, files)
+    cs.check_grooves_recorded(record, shells, cs.grooves_of(record, shells))

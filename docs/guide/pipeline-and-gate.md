@@ -677,6 +677,27 @@ slicer's own report.
   `F3.edge_coverage` warning (the owner's `roadie-thanksgiving` print: the 0.41 mm red
   lines did not print). A plan without drawn lines gets no such check, and a widen
   `colored.json` made before the check is refused by `tdmg slice`.
+- **`F3.gap_open`** (only when the model has grooves, `thin_lines: gap`; gap-lines plan,
+  Task 4): **required**. `colored.json` records each groove's centre line in model mm
+  (`lines.centre_lines` under `mode: gap`: the points, the edges and the host; no color,
+  since a groove holds no plastic). On every skin layer, the centre line is clipped to that
+  layer's grooves (the model's whole outline less every body's section) and sampled every
+  0.05 mm. Each sample must be at least need = max(half the groove width less the F3
+  allowance, 0) from every color's plastic, and never covered. It FAILs naming the worst
+  sample (its distance and need, the plan item, the tool, the layer and z, and its
+  position in model mm and in `colored.json`'s frame), and it is UNKNOWN within the
+  sampling bound (0.025 mm) of the need or when a groove has no sample in a groove. Why a
+  check of its own: the whole model's `F3.edge_overprint` sees plastic in a groove as
+  plastic outside the model, but at most half the groove's width of it, so it FAILs a
+  filled groove only from 0.4 mm wide; at 0.3 mm it is only UNKNOWN, and at 0.2 mm the
+  filled groove PASSes (`tests/test_color_gcode.py`, `test_edge_overprint_on_plastic_across_a_groove`).
+  `F3.line_coverage` is not applied to grooves. Whether a model has grooves is read from
+  its bodies too: `tdmg slice` refuses a `colored.json` whose bodies leave the top skin
+  open while it records no groove (a lines block removed or emptied would switch
+  `F3.gap_open` off), or that records grooves the bodies do not have, or that leaves out
+  one of the grooves: every part of the open skin must lie within the cut's reach of a
+  recorded centre line (half the groove width, plus half a fine pixel's diagonal and the
+  storage grid's snap).
 - **`F6.portability`:** PrusaSlicer reads and slices `model.3mf`. Its volume is recorded
   but is not a condition: no derivation of PrusaSlicer's 3MF volume exists.
 - **Information only (UNKNOWN):** `F6.color_waste` (flush and prime tower, in mm³),

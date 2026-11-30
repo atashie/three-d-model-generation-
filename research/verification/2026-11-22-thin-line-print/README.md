@@ -91,3 +91,76 @@ it exists, like the 2026-11-19-widen-lines scripts):
 (or `0.6` in place of `job`), with `OUT` a folder outside the repository; it prints the
 table's rows for both faces. The table above came from the scratch script this one was
 cleaned from; its logs were not kept.
+
+## Addendum, 2026-11-24: the same job with `thin_lines: gap` (software, not printed)
+
+The job's inputs were remade with `thin_lines: gap` (the job's other colors settings,
+`gap_width_mm` at its rule default, 0.41 mm), built and sliced on both faces with the
+pinned OrcaSlicer 2.5.0 and PrusaSlicer 2.9.7, in a scratch folder outside the repository
+(validation: measured). The plan found the same two lines and cut both; the red stays a
+final color (it is the base). The model has 2 grooves, 5.63 mm² in all; the glue route is
+not built.
+
+| Groove width | Face | F3.gap_open | Worst sample | Where | F3.edge_overprint | Face verdict |
+|---|---|---|---|---|---|---|
+| 0.41 mm (2 grooves) | up | PASS | 0.188 mm from plastic, need 0.005 mm | layer 11 (z 2.2), item 0, nearest T2, colored.json (55.64, 32.28) | FAIL | NOT CERTIFIED |
+| 0.41 mm | down | UNKNOWN | not measured | - | UNKNOWN | NOT CERTIFIED |
+| 0.41 mm, re-run 2026-11-30 with `Bridge` read | down | PASS | 0.188 mm from plastic, need 0.005 mm | layer 2 (z 0.4), item 0, nearest T2, colored.json (55.64, 32.28) | PASS | NOT CERTIFIED |
+
+- **Face up:** the grooves stay open (no sample covered; the nearest plastic is 0.188 mm
+  from a centre line). The face is NOT CERTIFIED for the same OrcaSlicer fault as the
+  widen plan: on layer 10, the first skin layer, only red prints (`F6.color_changes`,
+  `F6.tool_placement`, `F3.edge_coverage`, `F3.edge_overprint`, `F3.edge_overprint.T0`).
+- **Face down:** OrcaSlicer exits 0, but the G-code cannot be measured: on the layers
+  just above the grooves (at the bed face down) it prints a `Bridge` feature over them,
+  which the reader does not know (it knows `Internal Bridge` only), so every G-code
+  check, `F3.gap_open` included, is UNKNOWN.
+- **Face down, re-run 2026-11-30** after `Bridge` was added to the model features (see
+  the paragraph below): the G-code is measured. The grooves stay open (`F3.gap_open`
+  PASS, the same worst sample as face up). The only required check not passing is the
+  whole model's `F3.edge_coverage`: FAIL, 0.399 mm against 0.2 mm on layer 2 (z 0.4, a
+  skin layer), at face-down model (9.85, 31.40) mm, the point face up names as (50.15,
+  31.40) mm, beside the turkey's grooves; 3 layers are over. Face up was re-run too and
+  is unchanged.
+- **Neither face is PRINTABLE.** No face is preferred.
+
+How to run (while `jobs/roadie-thanksgiving/` exists):
+`uv run python research/verification/2026-11-22-thin-line-print/measure_gap_open.py default OUT`
+(or a width in mm in place of `default`), with `OUT` a new folder outside the repository.
+It prints the plan's summary and the table rows, and leaves the plan's `regions.png` and
+the build's `top.png` in `OUT/colors/` and `OUT/colored_flat/`.
+
+**Remove and widen unchanged (byte identity, 2026-11-30).** With the gap code (Tasks
+1-4, the `Bridge` feature and the spec-review fixes) in the working tree,
+`uv run python research/verification/2026-11-22-thin-line-print/compare_remove_widen_bytes.py 8bc2e0c OUT`
+printed `compared 53 files against 8bc2e0c: 0 differ` on the Windows PC: every
+`tdmg colors` output (colors.json, labels.png, regions.png) of `lined_disc` and
+`roadie_like` with no config file, `thin_lines: remove`, `thin_lines: widen` and widen with
+`outlines: keep`, and every `tdmg flat --colors` output of `lined_disc`'s no-config and
+widen plans. Earlier runs of the same comparison, against 13a204c and then 8bc2e0c, also
+found no difference. The files are compared byte for byte on one machine: hashes are not
+pinned, since the PNG and float results are not shown to be the same across machines. The
+script checks, and prints, that each build imported tdmg from its own tree (REV's
+extracted `src/`, then this checkout's); re-run after the quality review's fixes, it again
+printed `compared 53 files against 8bc2e0c: 0 differ`.
+
+**The `Bridge` feature face down (observation, 2026-11-24).** The pinned OrcaSlicer's
+face-down G-code of this run has one `; FEATURE: Bridge` section, on layer 4 (the first
+layer above the 0.6 mm skin, which is at the bed face down), over the grooves: 47 moves
+longer than 0.5 mm, all with `; LINE_WIDTH: 0.4` and `; LAYER_HEIGHT: 0.2`. Their written E
+per mm is 0.980 times the rectangle-with-round-ends bead (h (w - h (1 - pi / 4))) and
+0.557 times the round bead (pi w^2 / 4), with the filament's `filament_flow_ratio` 0.98, so
+they are not round beads. The G-code's config says `thick_bridges = 0` and
+`thick_internal_bridges = 1`. The v2.5.0 source agrees
+(https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.0): `ExtrusionEntity.cpp` names
+`erBridgeInfill` "Bridge" and `erInternalBridgeInfill` "Internal Bridge" (lines 705-706);
+`Fill/Fill.cpp` gives a non-internal bridge surface `erBridgeInfill` (lines 988-992) and
+its flow from `LayerRegion::bridging_flow(role, is_thick_bridge)` (lines 1068-1073), with
+`is_thick_bridge` from `thick_bridges` for an external bridge; `LayerRegion.cpp`
+`bridging_flow` (lines 58-85) makes a round `Flow::bridging_flow` only when the bridge is
+thick, and otherwise the normal flow with the bridge flow ratio; `PrintConfig.cpp` defaults
+`thick_bridges` to false and `thick_internal_bridges` to true (lines 2416-2432). So under
+the pinned profile `Bridge` is a rectangular bead, unlike `Internal Bridge`. Decision
+(2026-11-30): `Bridge` is added to `tdmg.printed.MODEL_FEATURES` only, read as the normal
+rectangle bead, and not to `BRIDGE_FEATURES`; a profile with `thick_bridges` on writes a
+round bead's E, which the reader's amount check refuses (UNKNOWN).

@@ -19,6 +19,7 @@ import tdmg.printed
 from tdmg.flat import extrude
 from tdmg.printed import (
     ARC_STEP_MM,
+    BRIDGE_FEATURES,
     COVERAGE_BOUND_MM,
     EDGE_REFINE_MIN_MM,
     EDGE_SAMPLE_MM,
@@ -1369,3 +1370,38 @@ def test_graph_samples_keep_an_edge_of_zero_length_as_its_point():
     assert len(samples) == 5 and (samples[:, 1] == 1.0).all()
     assert samples[0, 0] == 1.0 and samples[-1, 0] == 1.2
     assert np.diff(samples[:, 0]).max() <= EDGE_SAMPLE_MM + 1e-12
+
+
+# --- the Bridge feature (gap lines, face down; README addendum of 2026-11-24) -------------
+
+def _bridge(width=0.4, height=0.2, round_bead=False):
+    """One 2 mm move of feature Bridge with the E the pinned profile writes (a rectangle
+    bead, thick_bridges = 0), or with a round bead's E (a thick_bridges profile)."""
+    e = FLOW.e_per_mm(width, height, round_bead) * 2.0
+    return (f"; FEATURE: Bridge\n; LINE_WIDTH: {width}\nG1 X100 Y101\n"
+            f"G1 X102 Y101 E{e:.5f}\n")
+
+
+def test_bridge_is_a_model_feature_read_as_a_rectangle_bead():
+    assert "Bridge" in MODEL_FEATURES and "Bridge" not in BRIDGE_FEATURES
+    assert "Internal Bridge" in BRIDGE_FEATURES
+    layers = parse_gcode(gcode([layer(0.2, GOOD.replace("E.1", e_for(1.0)) + _bridge())]),
+                         PLATE, FLOW)
+    (lay,) = layers.values()
+    (bridge,) = [s for s in lay.segments if s.y0 == 101]
+    assert (bridge.x0, bridge.x1, bridge.width) == (100, 102, 0.4)
+
+
+def test_a_bridge_with_a_round_beads_amount_is_refused():
+    # A profile with thick_bridges on writes a round bead's E for Bridge; the amount check
+    # refuses it, so the checks are UNKNOWN, never read with the wrong bead.
+    text = gcode([layer(0.2, GOOD.replace("E.1", e_for(1.0)) + _bridge(round_bead=True))])
+    with pytest.raises(UnsupportedGcode, match="extrusion amount"):
+        parse_gcode(text, PLATE, FLOW)
+
+
+def test_an_unknown_feature_is_still_refused():
+    text = gcode([layer(0.2, GOOD + "; FEATURE: Overhang wall\n; LINE_WIDTH: 0.42\n"
+                             "G1 X101 Y101 E.1\n")])
+    with pytest.raises(UnsupportedGcode, match="'Overhang wall', which is not one of"):
+        parse(text)

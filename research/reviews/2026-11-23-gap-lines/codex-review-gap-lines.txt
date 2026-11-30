@@ -1,0 +1,35 @@
+Found **one Medium and two Low defects; no High defects**.
+
+1. **Medium — Groove metadata can disable the required gap check.**  
+   [src/tdmg/color_slicing.py:699](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:699)
+
+   Reproduced with a valid gap build entirely in memory: delete `colored.json.lines`, or set `cut: 0` and `centre_lines: []`. `read_colored`, `ams_shells` and the line readers accept it without changing the identity or any model-file hash. Consequently, `slice_face` omits required `F3.gap_open`.
+
+   The consequence is measurable: the synthetic filled **0.2 mm groove** passes all remaining required color-G-code checks; supplying its groove metadata makes `F3.gap_open` **FAIL**.
+
+   **Suggested change:** reject missing or empty groove metadata when the model contains grooves. Bind the gap metadata to the build identity and cross-check it against the model, preserving existing remove/widen identities.
+
+2. **Low — The new assembly test hides failures in the base body.**  
+   [tests/test_color_checks.py:1164](C:/Users/arikt/documents/github/three-d-model-generation-/tests/test_color_checks.py:1164)
+
+   The dictionary uses only `c.id` as its key. Because bodies share check IDs, the final inlay’s results overwrite the base’s results.
+
+   **Reproduction:** replaced every base-body check result with `FAIL` in memory; `test_gap_bodies_are_closed_and_every_ams_check_passes` still passed.
+
+   **Suggested change:** assert separately for each body, or key results by `(body_name, check_id)`.
+
+3. **Low — The documented partition excludes the groove regions.**  
+   [docs/print-types/attributes/color-multi.md:307](C:/Users/arikt/documents/github/three-d-model-generation-/docs/print-types/attributes/color-multi.md:307)
+
+   It says the inlays and base top together cover the silhouette. With grooves, their union is **S minus the grooves**. The implementation includes GAP regions in the partition.
+
+   **Suggested change:** describe the partition as inlays, base top **and groove regions**, while retaining the separate material-volume subtraction.
+
+Validation performed without modifying files:
+
+- Read-only `git show`, `git diff`, `rg` and file reads.
+- **62 targeted test cases passed**, invoked with `.venv/Scripts/python.exe -B`; generated artifacts were intercepted in memory.
+- Compared **53 artifact byte streams** against both `8bc2e0c` and its parent: **zero differences** for the remove/widen fixtures.
+- Full real-slicer runs and `tdmg library verify roadie-drop` were **not rerun**.
+
+**Most important remaining change:** prevent missing or emptied groove metadata from removing `F3.gap_open` from the required gate.

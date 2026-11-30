@@ -1,0 +1,24 @@
+Found **one Medium defect; no High defects**.
+
+**Medium — Partially deleted groove metadata still bypasses the gate.**  
+[src/tdmg/color_slicing.py:797](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:797)
+
+`check_grooves_recorded` checks only whether **any** groove entry remains, so it accepts an incomplete list.
+
+Reproduced in memory:
+
+- Built a two-groove model using `thin_lines: gap`, `gap_width_mm: 0.2`. Deleted one `lines.centre_lines` entry and changed `cut` from 2 to 1.
+- `read_colored`, `ams_shells`, `grooves_of`, and the new refusal all accepted it. The build identity and every output-file hash remained unchanged.
+- In a synthetic two-groove G-code case, leaving the recorded groove clear while filling the omitted groove made **every required color-G-code check PASS**. Restoring the omitted entry made `F3.gap_open` **FAIL**.
+
+**Suggested change:** validate the complete gap metadata against the build identity, or verify that the recorded lines account for every groove region. Add a two-groove partial-deletion regression test. This can remain specific to gap mode.
+
+Validation was read-only: file reads, `rg`, Git inspection and `git diff --check`; Python used `.venv/Scripts/python.exe -B`, with generated artifacts intercepted in memory.
+
+- **36 existing targeted test cases passed**, plus **128 geometry cases** covering holes, absent base-colored top regions, thicknesses and model scales.
+- Four existing owner builds passed the new refusal.
+- Disabling the refusal broke both missing/empty-metadata regression cases; injected base-body failures broke the corrected assembly test.
+- The corrected partition wording agrees with the code. No additional tolerance or false-refusal defect was reproduced.
+- Full-suite and real-slicer tests were not run. No files were modified.
+
+The remaining priority is detecting **incomplete**, rather than only absent, groove metadata.

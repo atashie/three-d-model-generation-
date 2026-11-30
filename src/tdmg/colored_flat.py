@@ -28,6 +28,19 @@ make_colored_flat chains the pure steps and writes their outputs in make_flat's 
    in the model is named in a warning (LINES_NOT_PAINTED). The record's lines block gives
    each line in the model's centre line in model mm (lines.centre_lines,
    CENTRE_LINES_METHOD; Task 5b), which tdmg slice's F3.line_coverage measures.
+   Under thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 3) the plan's cut lines
+   are cut out of the fine map at the same place and scale as the reserved label GAP
+   (tdmg.color_lines.cut_lines), whatever the color under them; the fine map is filled
+   outside the mask (smooth_labels), and color_regions clips the grooves to the model's
+   outline S, as it clips every color. A groove is in the model when its centre line
+   meets a final GAP cell, as F3.gap_open measures it, and GAP cells that no such line
+   names, beyond the grid's bound, refuse the build (grooves_in_model); ams_bodies gives
+   GAP cells the base from 0 to T - d and nothing above. With GAP cells the glue route is
+   not built (GAPS_GLUE_NOT_BUILT), and a recorded cut line not in the model is warned about
+   (GAPS_NOT_CUT). The lines block (mode "gap") gives each groove's centre line in model
+   mm (no body or color: a groove holds no plastic), which tdmg slice's F3.gap_open
+   measures; F3.line_coverage does not. top.png shows the grooves in
+   tdmg.colors.GAP_DISPLAY_RGB, a display color only.
 4. Checks (Decision 9): every per-body, per-plate and assembly check of ams_checks and
    glue_checks, F3.thin_regions per body of both routes (information, UNKNOWN, as in tdmg
    flat) and F6.slicer UNKNOWN per route, so the verdict here is always NOT CERTIFIED.
@@ -61,10 +74,20 @@ from tdmg.checks import F1_CHECK_IDS, CheckResult, verdict
 from tdmg.color import ColorError
 from tdmg.color_checks import ColorCheckError, ams_checks, export_3mf_check, glue_checks
 from tdmg.color_config import ColorConfigError, cuts_gaps, palette_cap
-from tdmg.color_geometry import ColorGeometryError, ams_bodies, color_cells, color_regions
+from tdmg.color_geometry import (
+    GAP,
+    ColorGeometryError,
+    ams_bodies,
+    color_cells,
+    color_regions,
+    fine_regions_px,
+    snap_move_mm,
+    tube_area_bound,
+)
 from tdmg.color_glue import glue_geometry
-from tdmg.color_lines import centre_line, paint_lines
+from tdmg.color_lines import centre_line, cut_lines, paint_lines
 from tdmg.colors import (
+    GAP_DISPLAY_RGB,
     LINES_SMOOTH_RULE,
     MARGIN_PX,
     PREVIEW_SCALE,
@@ -84,6 +107,7 @@ from tdmg.colors_verify import verify_colors
 from tdmg.flat import (
     SMOOTH_RULE,
     FlatError,
+    apply_transform,
     cleaning_params,
     flat_environment,
     mesh_summary,
@@ -188,6 +212,15 @@ CENTRE_LINES_METHOD = "smoothed-ridge-graph/1"
 LINES_NOT_PAINTED = ("{n} of the plan's {m} drawn line(s) are not in the model (at "
                      "{width:g} mm on the model's scale, after smoothing and the clipping "
                      "to the outline): {which}")
+# thin_lines gap (docs/plans/2026-11-23-gap-lines.md, Task 3).
+GAPS_GLUE_NOT_BUILT = ("the plan cuts thin lines as grooves (thin_lines: gap; {n} cut at "
+                       "{width:g} mm), and the glue route does not take grooves; for a "
+                       "glue print, use a plan made with thin_lines: remove")
+GAPS_NOT_CUT = ("{n} of the plan's {m} cut line(s) are not in the model (at {width:g} mm "
+                "on the model's scale, after smoothing and the clipping to the outline): "
+                "{which}")
+GAP_ROW = ("gap (no plastic): grooves {area:.1f} mm^2, {skin} mm deep in the top skin, the "
+           "base below; no filament")
 
 
 def review_no_glue(reason: str) -> str:
@@ -260,6 +293,73 @@ def _line_in_cells(owner: np.ndarray, n: int, color: int, cells, transform: dict
     return bool(shapely.intersects_xy(region, x_mm, y_mm).any())
 
 
+def _centre_geometry(points_mm, edges):
+    """A centre line (points in mm and their edges) as one shapely geometry: its edges,
+    and its points (an isolated point is part of the line too)."""
+    pts = np.asarray(points_mm, dtype=np.float64).reshape(-1, 2)
+    e = np.asarray(edges, dtype=np.int64).reshape(-1, 2)
+    parts = [shapely.multipoints(pts)]
+    if len(e):
+        parts.append(shapely.multilinestrings(
+            shapely.linestrings(np.stack([pts[e[:, 0]], pts[e[:, 1]]], axis=1))))
+    return shapely.union_all(parts)
+
+
+def grooves_in_model(owner: np.ndarray, centres: list, cells, transform: dict,
+                     supersample: int) -> tuple[list[bool], list[bool]]:
+    """Which cut lines are grooves in the model (thin_lines gap), as F3.gap_open measures
+    them: owner is cut_lines' owner map (line k's cut fine pixels hold k) and centres each
+    line's centre line in model mm, (points_mm, edges) as _groove_row records it. A line
+    is in the model when its centre line meets a final GAP cell: F3.gap_open samples the
+    centre line inside the grooves, so such a groove has samples (quality review of gap
+    Tasks 3-4, finding 1, option b). Returns (kept, slivers): slivers[k] is true for a line
+    not kept whose cut pixels (the fine pixel squares, in model mm) overlap the GAP cells
+    by more than the snap tube of its cut region (tube_area_bound at snap_move_mm of the
+    grid): a groove the clipping to S or the grid left as a sliver off its centre line.
+
+    The GAP cells must be the kept lines' cut regions, to the grid: the GAP cells less
+    their union may exceed it by at most the tube bound of that union's boundary plus the
+    bound_mm2 of every pinch fix that gave or took GAP area (as F4.color_partition bounds
+    a label's cells). Otherwise ColoredFlatError: a groove in the model that the record
+    could not name, or that F3.gap_open could not measure (a sliver off its centre line);
+    the error says which. All False, and nothing refused, when the cells have no GAP. The
+    GAP cells' union is made once.
+
+    Not measured: where a counted groove's centre line leaves S while a sliver of its cut
+    stays inside S (within the bound above), F3.gap_open has no sample; plastic there is
+    held only to F3.edge_overprint's allowance."""
+    n = len(centres)
+    if GAP not in cells.labels:
+        return [False] * n, [False] * n
+    grooves = shapely.union_all(cells.of(GAP))
+    shapely.prepare(grooves)
+    move = snap_move_mm(cells.grid_mm)
+    kept = [bool(shapely.intersects(grooves, _centre_geometry(*c))) for c in centres]
+    cuts = []
+    for k in range(n):
+        if (owner == k).any():
+            px = fine_regions_px((owner == k).astype(np.uint8), supersample, labels=[1])[1]
+            cuts.append(apply_transform(px, transform))
+        else:
+            cuts.append(shapely.Polygon())
+    slivers = [not kept[k] and not cuts[k].is_empty and float(shapely.intersection(
+        cuts[k], grooves).area) > tube_area_bound([cuts[k]], move) for k in range(n)]
+    named = [c for c, ok in zip(cuts, kept, strict=True) if ok and not c.is_empty]
+    union = shapely.union_all(named) if named else shapely.Polygon()
+    left = float(shapely.difference(grooves, union).area)
+    pinch = float(sum(f["bound_mm2"] for f in cells.pinch_fixes
+                      if f["label"] == GAP or GAP in f["losers"]))
+    bound = (tube_area_bound([union], move) if named else 0.0) + pinch
+    if left > bound:
+        which = ", ".join(str(k) for k in range(n) if slivers[k])
+        raise ColoredFlatError(
+            f"the model has groove cells ({left:.6g} mm^2, over the grid's bound "
+            f"{bound:.6g} mm^2) that no recorded cut line's centre line meets"
+            + (f" (slivers of cut lines {which}, which F3.gap_open cannot measure)"
+               if which else "") + "; this build cannot name or measure them")
+    return kept, slivers
+
+
 def _centre_row(k: int, item: dict, hex_code: str, smooth_px: float,
                 transform: dict) -> dict:
     """lines.centre_lines' row for the plan's lines.items[k], a drawn line in the model:
@@ -272,6 +372,15 @@ def _centre_row(k: int, item: dict, hex_code: str, smooth_px: float,
     return {"item": k, "index": item["color_final"], "hex": hex_code,
             "host": item["host_final"],
             "points_mm": mm.tolist(), "edges": edges.tolist()}
+
+
+def _groove_row(k: int, item: dict, smooth_px: float, transform: dict) -> dict:
+    """lines.centre_lines' row under thin_lines gap for the plan's lines.items[k], a
+    groove in the model: its host's palette index and its centre line in model mm, as
+    _centre_row maps it. No body index or color: a groove holds no plastic."""
+    row = _centre_row(k, item, "", smooth_px, transform)
+    return {"item": k, "host": item["host_final"], "points_mm": row["points_mm"],
+            "edges": row["edges"]}
 
 
 def paint_cells(cells, labels, colors: dict, transform: dict, shape) -> np.ndarray:
@@ -400,16 +509,20 @@ def _rgb(palette: list) -> dict:
 def top_image(cells, palette: list, transform: dict, shape, bodies: list[dict],
               skin_mm: float) -> np.ndarray:
     """top.png: the AMS cells in palette colors (paint_cells) over a legend strip with,
-    per AMS body, its swatch, index, hex, top area and file."""
+    per AMS body, its swatch, index, hex, top area and file. Grooves (GAP cells, thin_lines
+    gap) are shown in GAP_DISPLAY_RGB, with a row of their own (GAP_ROW)."""
     w = shape[1]
-    image = paint_cells(list(cells.cells), list(cells.labels), _rgb(palette), transform,
-                        shape)
     rgb = _rgb(palette)
+    colors = {**rgb, GAP: GAP_DISPLAY_RGB} if GAP in cells.labels else rgb
+    image = paint_cells(list(cells.cells), list(cells.labels), colors, transform, shape)
     rows = []
     for b in bodies:
         role = " (base)" if b["role"] == "base" else ""
         rows += _swatch_rows(rgb[b["index"]], f"{b['index']} {b['hex']} "
                              f"{b['top_area_mm2']:.1f} mm^2 {b['file']}{role}", w)
+    if GAP in cells.labels:
+        rows += _swatch_rows(GAP_DISPLAY_RGB, GAP_ROW.format(
+            area=float(sum(c.area for c in cells.of(GAP))), skin=f"{skin_mm:g}"), w)
     rows.append((None, TOP_NOTE.format(skin=f"{skin_mm:g}")))
     return _with_strip(image, rows, w)
 
@@ -492,8 +605,9 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     with a non-empty outline family, and null
     otherwise (so a keep plan with no family builds glue as usual). Nor is it built for a
     thin_lines widen plan with at least one drawn line that is in the model (a pixel it
-    painted lies in the final cells of its color) (LINES_GLUE_NOT_BUILT; both
-    reasons are joined when both hold). Then the record's glue section is {"built": false,
+    painted lies in the final cells of its color) (LINES_GLUE_NOT_BUILT), nor for a
+    thin_lines gap plan with at least one groove in the model (GAPS_GLUE_NOT_BUILT); the
+    reasons are joined when more than one holds. Then the record's glue section is {"built": false,
     "reason", "report": null} ({"built": true,
     "reason": null, "report": glue_geometry's report} otherwise), a warning says why, and
     the verdict's required set leaves out GLUE_ONLY_CHECKS (record: required_checks).
@@ -539,12 +653,7 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         plan = verify_colors(colors_dir, selection_dir, check_preview=False, rules=rules)
     except (ColorsError, SelectionError) as e:
         raise ColoredFlatError(str(e)) from None
-    if cuts_gaps(plan.settings):
-        # docs/plans/2026-11-23-gap-lines.md: the 3D build of the grooves is Task 3; until
-        # it exists a gap plan is refused, never built as if its lines were removed.
-        raise ColoredFlatError(
-            "this plan has thin_lines gap, whose grooves this version cannot build yet; "
-            "make the plan with thin_lines remove or widen")
+    gap = cuts_gaps(plan.settings)
     if width is not None and width != plan.width_mm:
         raise ColoredFlatError(
             f"width_mm {width!r} differs from the plan's width_mm {plan.width_mm!r}: the "
@@ -570,7 +679,7 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     sigma = float(rules[SMOOTH_RULE].default)
     # A band was drawn exactly when keep_width is set (verify_colors: keep with a family).
     no_glue = [] if plan.record["outline"]["keep_width"] is None else [GLUE_NOT_BUILT]
-    # Under thin_lines widen only (verify_colors: the block is there exactly then).
+    # Under thin_lines widen or gap only (verify_colors: the block is there exactly then).
     lines = plan.record.get("lines")
     n_lines, line_width_px, unpainted, centres = 0, None, [], []
     try:
@@ -580,16 +689,44 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         fine = smooth_labels(plan.labels, plan.sigma_px, plan.supersample).fine
         owner = None
         if lines is not None:
-            # line_width_mm on the model's scale (image px), not the plan's (width_px).
+            # line_width_mm (gap_width_mm) on the model's scale (image px), not the
+            # plan's (width_px).
             line_width_px = lines["width_mm"] / transform["scale_mm_per_px"]
-            fine, _, owner = paint_lines(fine, plan.supersample, drawn_lines(lines),
-                                         line_width_px, owners=True,
-                                         smooth_px=lines["rules"][LINES_SMOOTH_RULE])
+            if gap:
+                fine, _, owner = cut_lines(fine, plan.supersample,
+                                           [it["ridge"] for it in lines["items"]
+                                            if it["cut"]], line_width_px, owners=True,
+                                           smooth_px=lines["rules"][LINES_SMOOTH_RULE],
+                                           gap_label=GAP)
+            else:
+                fine, _, owner = paint_lines(fine, plan.supersample, drawn_lines(lines),
+                                             line_width_px, owners=True,
+                                             smooth_px=lines["rules"][LINES_SMOOTH_RULE])
         regions = color_regions(fine, plan.supersample, transform, region,
                                 n_colors=len(plan.palette), base_index=plan.base_index,
                                 thin_width_mm=opening)
         cells = color_cells(regions, region, plan.base_index)
-        if lines is not None:
+        if lines is not None and gap:
+            # Which recorded cut lines reach the model (grooves_in_model).
+            cut_items = [(k, it) for k, it in enumerate(lines["items"]) if it["cut"]]
+            smooth = lines["rules"][LINES_SMOOTH_RULE]
+            rows = [_groove_row(k, it, smooth, transform) for k, it in cut_items]
+            kept, slivers = grooves_in_model(
+                owner, [(r["points_mm"], r["edges"]) for r in rows], cells, transform,
+                plan.supersample)
+            n_lines = sum(kept)
+            centres = [r for r, ok in zip(rows, kept, strict=True) if ok]
+            unpainted = [f"items[{k}] ({it['color_hex']} in {it['host_hex']})"
+                         + (" (a sliver off its centre line, within the grid's bound)"
+                            if sliver else "")
+                         for (k, it), ok, sliver in zip(cut_items, kept, slivers,
+                                                        strict=True) if not ok]
+            # The model has grooves exactly when its cells have GAP (grooves_in_model
+            # then counts at least one line): no glue route takes them.
+            if GAP in cells.labels:
+                no_glue.append(GAPS_GLUE_NOT_BUILT.format(n=n_lines,
+                                                          width=lines["width_mm"]))
+        elif lines is not None:
             # Which recorded drawn lines (index in lines.items, color, host) reach the
             # model: some pixel they painted has its centre in the final cells of their
             # color.
@@ -612,7 +749,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         ams = ams_bodies(cells, thickness_mm=thickness, skin_mm=skin)
         ams_result = ams_checks(ams, cells, thickness,
                                 colors=plan.record["identity"]["settings"]["colors"],
-                                palette_cap=cap, printer=profile, rules=rules)
+                                palette_cap=cap, printer=profile, rules=rules,
+                                skin_mm=skin)
         if build_glue:
             glue = glue_geometry(cells, thickness_mm=thickness, skin_mm=skin,
                                  clearance_mm=clearance, min_piece_side_mm=side,
@@ -673,10 +811,10 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     shape = mask.shape
     files["top.png"] = png_bytes(top_image(cells, plan.palette, transform, shape,
                                            ams_rows, skin))
-    inlays = sorted(set(cells.labels) - {base})
+    inlays = sorted(set(cells.labels) - {base, GAP})
     warnings = list(regions.warnings)
     if unpainted:
-        warnings.append(LINES_NOT_PAINTED.format(
+        warnings.append((GAPS_NOT_CUT if gap else LINES_NOT_PAINTED).format(
             n=len(unpainted), m=len(unpainted) + n_lines, width=lines["width_mm"],
             which=", ".join(unpainted)))
     if build_glue:
@@ -724,8 +862,10 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         # Under thin_lines widen only: the plan's lines drawn on the fine map. drawn: the
         # lines in the model; width_px: line_width_mm on the model's scale; centre_lines:
         # each one's centre line in model mm (CENTRE_LINES_METHOD).
+        # Under thin_lines gap: mode "gap", and cut (the grooves in the model) for drawn.
         **({} if lines is None else {"lines": {
-            "drawn": n_lines, "width_mm": lines["width_mm"],
+            **({"mode": "gap", "cut": n_lines} if gap else {"drawn": n_lines}),
+            "width_mm": lines["width_mm"],
             "width_px": line_width_px, "method": lines["method"],
             "centre_method": CENTRE_LINES_METHOD, "centre_lines": centres}}),
         "bodies": body_rows,

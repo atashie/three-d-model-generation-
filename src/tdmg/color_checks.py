@@ -34,6 +34,7 @@ from lxml import etree
 
 from tdmg.checks import CheckResult, merge_exact, topology_checks
 from tdmg.color_geometry import (
+    GAP,
     PINCH_K,
     ULPS,
     Body,
@@ -117,7 +118,8 @@ def _overlap(pieces: list) -> float:
     return float(shapely.area(shapely.intersection(geoms[i[keep]], geoms[j[keep]])).sum())
 
 
-def color_partition_check(cells: Cells, bodies: list[Body], thickness_mm) -> CheckResult:
+def color_partition_check(cells: Cells, bodies: list[Body], thickness_mm, *,
+                          skin_mm=None) -> CheckResult:
     """F4.color_partition: the regions partition S, the cells keep that partition, and the
     volumes add up.
 
@@ -138,8 +140,12 @@ def color_partition_check(cells: Cells, bodies: list[Body], thickness_mm) -> Che
        with gap_mm2 and outside_mm2, both within area_tol_mm2. This catches cells changed
        after color_cells.
     And the volume: volume_error_mm3 = |sum of the bodies' expected volumes - area(raw S)
-    x T| within volume_tol_mm3. The meshed volumes are gated per body by
-    F2.export_matches_geometry against these expected volumes.
+    x T| within volume_tol_mm3. With grooves (cells labelled GAP, thin_lines gap) the
+    bodies hold no plastic above T - d there, so the expected volume is less by
+    groove_volume_mm3 = the GAP cells' area x d (skin_mm, which must then be given;
+    ColorCheckError otherwise), and the measured gains groove_volume_mm3; without grooves
+    skin_mm is unused and the result is the one from before grooves existed. The meshed
+    volumes are gated per body by F2.export_matches_geometry against these expected volumes.
 
     Thresholds (derived, not rules):
     - Float64 overlay rounding: every overlay vertex is within DIST = ULPS x eps x
@@ -204,6 +210,13 @@ def color_partition_check(cells: Cells, bodies: list[Body], thickness_mm) -> Che
 
     volume = float(sum(b.expected_volume_mm3 for b in bodies))
     expected_volume = float(raw_s.area) * t
+    groove_volume = None
+    if GAP in cells.labels:
+        if skin_mm is None:
+            raise ColorCheckError("the cells have grooves (GAP), so F4.color_partition "
+                                  "needs skin_mm, the groove depth")
+        groove_volume = float(sum(c.area for c in cells.of(GAP))) * _thickness(skin_mm)
+        expected_volume -= groove_volume
     volume_error = abs(volume - expected_volume)
     volume_tol = (snap_s_bound + area_tol) * t
     ok = (raw_overlap <= raw_tol and raw_symmetric <= raw_tol and snap_s <= snap_s_bound
@@ -218,7 +231,8 @@ def color_partition_check(cells: Cells, bodies: list[Body], thickness_mm) -> Che
          "raw_outside_mm2": raw_outside, "snap_silhouette_mm2": snap_s,
          "snap_colors": snap_colors, "pieces": len(pieces), "overlap_mm2": overlap,
          "symmetric_difference_mm2": symmetric, "gap_mm2": gap, "outside_mm2": outside,
-         "volume_mm3": volume, "volume_error_mm3": volume_error, "grid_shift": shift},
+         "volume_mm3": volume, "volume_error_mm3": volume_error, "grid_shift": shift,
+         **({} if groove_volume is None else {"groove_volume_mm3": groove_volume})},
         {"raw_area_tol_mm2": raw_tol, "raw_vertex_dist_mm": raw_dist,
          "snap_move_mm": d, "snap_silhouette_mm2": snap_s_bound,
          "area_tol_mm2": area_tol, "vertex_dist_mm": dist, "ulps": ULPS,
@@ -365,7 +379,7 @@ def body_export_check(mesh: trimesh.Trimesh, body: Body) -> CheckResult:
 
 
 def _same_cells(bodies: list[Body], cells: Cells) -> None:
-    inlays = sorted(set(cells.labels) - {cells.base_index})
+    inlays = sorted(set(cells.labels) - {cells.base_index, GAP})
     expected = [("base", cells.base_index, cells.cells)] + [
         (f"color-{c}", c, tuple(cells.of(c))) for c in inlays]
     got = [(b.name, b.index, b.parts) for b in bodies]
@@ -379,7 +393,7 @@ def _same_cells(bodies: list[Body], cells: Cells) -> None:
 
 
 def ams_checks(bodies: list[Body], cells: Cells, thickness_mm, *, colors, palette_cap,
-               printer: PrinterProfile, rules: dict) -> dict:
+               printer: PrinterProfile, rules: dict, skin_mm=None) -> dict:
     """Gate the AMS bodies on the STL bytes that will be written.
 
     For each body: its STL (tdmg.flat.encode_stl) is parsed back and merged exactly
@@ -388,11 +402,13 @@ def ams_checks(bodies: list[Body], cells: Cells, thickness_mm, *, colors, palett
     F4.filaments, F2.fits_build_volume on the extents of all gated meshes together,
     F5.triangles on their total triangles (one plate)], "stl": {name: bytes}, "meshes":
     {name: the gated mesh}}: the writer writes exactly the gated bytes, and the meshes
-    are those bytes parsed back and merged, for the record's summaries.
+    are those bytes parsed back and merged, for the record's summaries. skin_mm: the
+    groove depth, needed only when the cells have grooves (color_partition_check).
 
     Refused (ColorCheckError): no bodies, or bodies not built from these cells. They must
     be ams_bodies(cells): the base first with every cell as its parts, then one inlay per
-    non-base label, ascending, each with exactly that label's cells (cells.of).
+    non-base label but GAP (a groove is no body), ascending, each with exactly that
+    label's cells (cells.of).
     """
     cells = _cells(cells)
     if not bodies:
@@ -411,7 +427,7 @@ def ams_checks(bodies: list[Body], cells: Cells, thickness_mm, *, colors, palett
         np.vstack([np.asarray(m.faces, dtype=np.int64) + o
                    for m, o in zip(gated, offsets, strict=True)]),
         process=False, validate=False)
-    assembly = [color_partition_check(cells, bodies, thickness_mm),
+    assembly = [color_partition_check(cells, bodies, thickness_mm, skin_mm=skin_mm),
                 filaments_check(bodies, colors=colors, palette_cap=palette_cap),
                 build_volume_check(plate, printer), triangle_check(plate, rules)]
     meshes = {body.name: mesh for body, mesh in zip(bodies, gated, strict=True)}
