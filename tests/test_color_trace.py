@@ -5,13 +5,19 @@ import pytest
 import shapely
 from scipy import ndimage
 
+from tdmg.color_outline import stroke_width_px
 from tdmg.color_trace import (
+    TRACED_WIDTH_PERCENTILE,
     TraceError,
+    TraceMaps,
     classify_fine,
     fine_inside,
     grow_line,
     nearest_kept,
     trace_line,
+    trace_maps,
+    traced_fine,
+    traced_width_px,
 )
 from tdmg.flat import to_model
 from tdmg.smoothing import smooth_labels
@@ -230,3 +236,135 @@ def test_bad_inputs_are_refused(change):
     kw.update(change)
     with pytest.raises(TraceError):
         trace_line(fine, S, **kw)
+
+
+# --- the traced line's width (controller's decision 2026-12-01, after Task 5) ---------------
+
+def test_traced_width_is_the_median_ridge_width_of_the_classified_line():
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.0, 3.0)                     # a 3 px soft line
+    mask = np.ones((h, w), bool)
+    inside = np.ones((h * S, w * S), bool)
+    got = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
+    line = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
+    assert got == stroke_width_px(line, percentile=TRACED_WIDTH_PERCENTILE) / S
+    assert TRACED_WIDTH_PERCENTILE == 50
+    assert abs(got - 3.0) <= 2 / S                        # n or n + 1 fine px, both sides
+
+
+def test_traced_width_counts_only_line_pixels_inside_s():
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.0, 3.0)
+    mask = np.ones((h, w), bool)
+    inside = np.zeros((h * S, w * S), bool)
+    inside[:, : 30 * S] = True                            # only the line's left half
+    half = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
+    full = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, np.ones_like(inside))
+    assert half < full
+
+
+def test_traced_width_works_on_the_line_bounding_box():
+    # The same line placed in a larger image gives the same width.
+    small = soft_vline(40, 60, 30.0, 3.0)
+    big = np.full((80, 140, 3), WHITE, np.uint8)
+    big[20:60, 40:100] = small
+    a = traced_width_px(small, np.ones((40, 60), bool), S, PALETTE, LINE, 0.8,
+                        np.ones((160, 240), bool))
+    inside = np.zeros((320, 560), bool)
+    inside[20 * S:60 * S, 40 * S:100 * S] = True
+    b = traced_width_px(big, np.ones((80, 140), bool), S, PALETTE, LINE, 0.8, inside)
+    assert a == b
+
+
+def test_no_traced_line_gives_none():
+    rgb = np.full((20, 30, 3), WHITE, np.uint8)
+    assert traced_width_px(rgb, np.ones((20, 30), bool), S, PALETTE, LINE, 0.8,
+                           np.ones((80, 120), bool)) is None
+
+
+def test_stroke_width_percentile_parameter_keeps_the_default():
+    s = np.zeros((20, 40), bool)
+    s[2, 2:11] = True
+    s[10:15, 20:25] = True
+    assert stroke_width_px(s) == stroke_width_px(s, percentile=90) == pytest.approx(2.4)
+    assert stroke_width_px(s, percentile=50) == 2.0
+
+
+def test_a_line_much_thinner_than_the_median_is_cleaned_away():
+    """The limit of one width for the whole drawing: w is the median of the traced lines,
+    so a line much thinner than the others grows by too little and the cleanup removes
+    it, while the others are kept (controller's decision 2026-12-01)."""
+    h, w = 40, 90
+    rgb = np.full((h, w, 3), WHITE, np.uint8)
+    for centre, width in ((15.0, 6.0), (35.0, 6.0), (70.0, 2.0)):
+        line = soft_vline(h, w, centre, width)
+        cols = slice(int(centre - 8), int(centre + 8))
+        rgb[:, cols] = line[:, cols]
+    mask = np.ones((h, w), bool)
+    inside = np.ones((h * S, w * S), bool)
+    wpx = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
+    assert 5.0 <= wpx <= 7.0                              # the wide lines' width
+    drawn = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
+    assert drawn[:, 66 * S:74 * S].any()                  # the thin line is traced ...
+    grow = max(0.0, (6.5 - wpx) / 2)                      # W of 6.5 px
+    out = run(rgb, np.zeros((h, w), np.int32), grow_px=grow, opening_px=4.0).fine
+    rows = slice(8 * S, (h - 8) * S)
+    assert not (out[rows, 66 * S:74 * S] == LINE).any()    # ... and cleaned away
+    for centre in (15, 35):
+        assert (out[rows, centre * S] == LINE).all()      # the wide lines are kept
+
+
+def test_the_bounding_box_width_equals_the_full_map_width():
+    # A line well inside a larger image, away from its edge: the crop to the line's box
+    # gives the width that stroke_width_px gives on the whole map.
+    h, w = 120, 160
+    rgb = np.full((h, w, 3), WHITE, np.uint8)
+    line = soft_vline(60, 40, 20.3, 3.0)
+    rgb[30:90, 60:100] = line
+    mask = np.ones((h, w), bool)
+    inside = np.ones((h * S, w * S), bool)
+    full = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
+    assert full.any() and not full[:4].any() and not full[:, :4].any()
+    want = stroke_width_px(full, percentile=TRACED_WIDTH_PERCENTILE) / S
+    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside) == want
+
+
+def _region_transform(h, w):
+    from tdmg.flat import mask_outline
+    outline = mask_outline(np.ones((h, w), bool))
+    return to_model(outline, float(w))
+
+
+def test_trace_maps_give_the_same_trace_as_computing_them_inside():
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.3, 3.0)
+    mask = np.ones((h, w), bool)
+    region, transform = _region_transform(h, w)
+    maps = trace_maps(rgb, mask, S, PALETTE, 0.8, region, transform)
+    assert isinstance(maps, TraceMaps)
+    assert not maps.inside.flags.writeable and not maps.classified.flags.writeable
+    block = {"method": "traced-outline/1", "line_index": LINE, "blur_px": 0.8,
+             "grow_px": 1.0, "opening_px": 1.0}
+    fine = fine_of(np.zeros((h, w), np.int32))
+    kw = {"cutout_rgb": rgb, "mask": mask, "region_mm": region, "transform": transform,
+              "palette_rgb": PALETTE}
+    a = traced_fine(fine, S, block, **kw)
+    b = traced_fine(fine, S, block, maps=maps, **kw)
+    assert np.array_equal(a.fine, b.fine) and (a.drawn_px, a.grown_px, a.cleaned_px) == (
+        b.drawn_px, b.grown_px, b.cleaned_px)
+    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, maps.inside,
+                           classified=maps.classified) == traced_width_px(
+        rgb, mask, S, PALETTE, LINE, 0.8, maps.inside)
+
+
+@pytest.mark.parametrize("bad", ["shape", "dtype", "index"])
+def test_a_bad_classified_map_is_refused(bad):
+    h, w = 20, 30
+    rgb = soft_vline(h, w, 15.0, 3.0)
+    mask = np.ones((h, w), bool)
+    inside = np.ones((h * S, w * S), bool)
+    cls = classify_fine(rgb, mask, S, PALETTE, 0.8)
+    cls = {"shape": cls[:-1], "dtype": cls.astype(np.int32),
+           "index": np.full_like(cls, len(PALETTE))}[bad]
+    with pytest.raises(TraceError, match="classified"):
+        traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, classified=cls)

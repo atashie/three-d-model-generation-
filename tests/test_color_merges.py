@@ -182,5 +182,5 @@ def test_outline_none_does_nothing(q5, outlines):
 
 def test_a_bad_outlines_value_is_refused(q5):
     limits, rules = _limits()
-    with pytest.raises(ColorError, match="outlines must be drop or keep"):
+    with pytest.raises(ColorError, match="outlines must be drop, keep or trace"):
         handle_outlines(q5, outline_color="none", outlines="hide", limits=limits, rules=rules)

@@ -1,7 +1,12 @@
 """The traced outline on the fine map: `colors.outlines: trace`
 (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 3; design
 docs/plans/2026-12-01-traced-outline-design.md, part "The design", items 3 and 4). Pure
-functions, with no I/O and no rule read: the caller passes every value in pixels.
+functions, with no I/O and no rule read: the caller passes every value in pixels. Two
+functions join them to the stages (Task 5): model_region (the model's outline S, as tdmg
+flat --colors builds it; it reads the cleanup rules and flat.smooth.sigma_px) and
+traced_fine (trace_line with the values of a colors record's trace block). tdmg.colors'
+preview and tdmg.colored_flat's build both call them on the same inputs, so regions.png
+shows the map that is built.
 
 The method is the prototype the owner approved,
 research/verification/2026-12-01-traced-outline/v2.py, with these differences (plan,
@@ -84,9 +89,22 @@ import shapely
 from scipy import ndimage
 
 from tdmg.color import d2_nearest, open_mask, srgb_to_lab
+from tdmg.color_config import SMOOTH_RULE
+from tdmg.color_outline import stroke_width_px
+from tdmg.flat import FlatError, cleaning_params, silhouette
 
 TRACE_METHOD = "traced-outline/1"
 BLUR_RULE = "color.outline.trace_blur_px"
+
+# The statistic of the traced line's ridge widths taken as its width w (traced_width_px):
+# the median, as the approved prototype v2.py measured the drawn line (10 px on
+# roadie-holiday-ornament; research/verification/2026-12-01-traced-outline/). Part of the
+# method's definition, not a threshold (controller's decision 2026-12-01, after Task 5:
+# the outline family's stroke_width_px, its 90th percentile, counts the blurred fringe
+# tones as family and so overstates the line: 4.0 px against about 2.5 px traced on
+# tests/test_colors.py's soft_cartoon, where the growth from it left the line below the
+# opening and cleanup removed all of it).
+TRACED_WIDTH_PERCENTILE = 50
 
 # Fine rows classified (and tested for inside) at a time. It bounds the working memory
 # only: every fine pixel is computed from the same values by the same arithmetic whatever
@@ -311,7 +329,8 @@ def nearest_kept(labels: np.ndarray, kept: np.ndarray, where: np.ndarray) -> np.
 
 
 def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line_index,
-               blur_px, grow_px, opening_px, _band_rows=_CLASSIFY_BAND_ROWS) -> Traced:
+               blur_px, grow_px, opening_px, classified=None,
+               _band_rows=_CLASSIFY_BAND_ROWS) -> Traced:
     """The fine map with the drawn line traced, grown and cleaned up (module docstring).
 
     fine: smooth_labels' fine map (H * s, W * s) for the cutout's (H, W). inside: bool, the
@@ -319,7 +338,9 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
     final palette; line_index: the line color's index in it. cutout_rgb: (H, W, 3) uint8.
     supersample: a power of two. blur_px, grow_px (>= 0) and opening_px (> 0) are in
     source pixels. If no pixel inside S survives the opening, nothing is cleaned.
-    TraceError for any invalid argument."""
+    classified: classify_fine(cutout_rgb, mask, supersample, palette_rgb, blur_px), when the
+    caller has it already (trace_maps), so the full-size classification runs once per
+    command; None computes it here. TraceError for any invalid argument."""
     s = _supersample(supersample)
     rgb, mask = _source(cutout_rgb, mask)
     fine = np.asarray(fine)
@@ -342,7 +363,9 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
     grow = _number("grow_px", grow_px)
     opening = _number("opening_px", opening_px, positive=True)
 
-    drawn = (classify_fine(rgb, mask, s, pal, blur, _band_rows=_band_rows) == line) & inside
+    if classified is None:
+        classified = classify_fine(rgb, mask, s, pal, blur, _band_rows=_band_rows)
+    drawn = (_classified(classified, fine.shape, pal.shape[0]) == line) & inside
     grown = grow_line(drawn, grow * s) & inside
     out = fine.copy()
     out[grown] = line
@@ -361,3 +384,121 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
     out.setflags(write=False)
     return Traced(fine=out, drawn_px=int(np.count_nonzero(drawn)), grown_px=grown_px,
                   cleaned_px=cleaned_px)
+
+
+def _classified(classified, shape: tuple[int, int], k: int) -> np.ndarray:
+    """classified (a classify_fine map) checked for its shape, an unsigned integer dtype and
+    indices below k. That it was made from the same cutout, blur and palette is the
+    caller's to ensure (trace_maps makes it with them)."""
+    classified = np.asarray(classified)
+    if classified.shape != tuple(shape):
+        raise TraceError(f"classified must be {tuple(shape)}, got {classified.shape}")
+    if not np.issubdtype(classified.dtype, np.unsignedinteger):
+        raise TraceError(f"classified must hold palette indices, got {classified.dtype}")
+    if classified.size and int(classified.max()) >= k:
+        raise TraceError(f"classified holds an index outside a palette of {k}")
+    return classified
+
+
+@dataclass(frozen=True, eq=False)
+class TraceMaps:
+    """The full-size maps a trace reads, made once per command (trace_maps) and passed to
+    traced_width_px and traced_fine. inside: bool, fine_inside's S. classified: the
+    classify_fine map. Both read-only. eq=False: compared by identity (numpy arrays)."""
+
+    inside: np.ndarray
+    classified: np.ndarray
+
+
+def trace_maps(cutout_rgb, mask, supersample, palette_rgb, blur_px, region_mm,
+               transform: dict) -> TraceMaps:
+    """fine_inside(region_mm, transform, the mask's shape, supersample) and
+    classify_fine(cutout_rgb, mask, supersample, palette_rgb, blur_px), each once. tdmg.colors
+    passes them to both the trace block's width and the preview's trace, and tdmg.colored_flat
+    can do the same for its build. TraceError for any invalid argument."""
+    s = _supersample(supersample)
+    rgb, mask = _source(cutout_rgb, mask)
+    inside = fine_inside(region_mm, transform, mask.shape, s)
+    classified = classify_fine(rgb, mask, s, _palette(palette_rgb), _number("blur_px", blur_px))
+    inside.setflags(write=False)
+    classified.setflags(write=False)
+    return TraceMaps(inside=inside, classified=classified)
+
+
+def traced_width_px(cutout_rgb, mask, supersample, palette_rgb, line_index, blur_px,
+                    inside, *, classified=None) -> float | None:
+    """The traced line's drawn width w in source pixels, or None when no fine pixel inside
+    S takes the line color: stroke_width_px at TRACED_WIDTH_PERCENTILE (the median of 2 x
+    the distance to the nearest non-line fine pixel at the line's ridge) of the fine pixels
+    that classify_fine gives line_index and that are inside (fine_inside's S), before any
+    growth, divided by the supersample.
+
+    It is measured on the line mask's bounding box, with no explicit pad: stroke_width_px
+    (stroke_ridge's distances) counts a one-pixel frame beyond the array as not line, and
+    every fine pixel outside the box is not line, so a pixel beyond the box is no nearer
+    than that frame pixel found by clamping its coordinates to the box; the widths are those
+    of the whole map. A straight line n fine px wide reads n or n + 1 fine px
+    (stroke_width_px), so w is within 1/s source px above the width the classification
+    gives. classified: as for trace_line (trace_maps), or None to classify here. TraceError
+    for any invalid argument."""
+    s = _supersample(supersample)
+    rgb, mask = _source(cutout_rgb, mask)
+    pal = _palette(palette_rgb)
+    line = _int("line_index", line_index, 0)
+    if line >= pal.shape[0]:
+        raise TraceError(f"line_index {line} is not in a palette of {pal.shape[0]}")
+    inside = np.asarray(inside)
+    h, w = mask.shape
+    if inside.shape != (h * s, w * s):
+        raise TraceError(f"inside must be {(h * s, w * s)}, got {inside.shape}")
+    blur = _number("blur_px", blur_px)
+    if classified is None:
+        classified = classify_fine(rgb, mask, s, pal, blur)
+    drawn = (_classified(classified, inside.shape, pal.shape[0]) == line) & inside
+    rows, cols = np.flatnonzero(drawn.any(1)), np.flatnonzero(drawn.any(0))
+    if not rows.size:
+        return None
+    box = drawn[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    width = stroke_width_px(box, percentile=TRACED_WIDTH_PERCENTILE)
+    return None if width is None else width / s
+
+
+def model_region(mask, width_mm: float, rules: dict, printer) -> tuple[object, dict]:
+    """The model's outline S in model mm, and its transform, exactly as tdmg flat --colors
+    makes them (tdmg.colored_flat): tdmg.flat.silhouette(mask, width_mm, the rule
+    flat.smooth.sigma_px, the cleanup's opening and island area (tdmg.flat.cleaning_params
+    for printer), image_box=True), its cleaned parts joined by shapely.union_all.
+    TraceError if the outline cannot be made."""
+    opening, island = cleaning_params(rules, printer)
+    try:
+        _, transform, parts, _ = silhouette(np.asarray(mask, bool), width_mm,
+                                            float(rules[SMOOTH_RULE].default),
+                                            opening["value"], island["value"],
+                                            image_box=True)
+    except FlatError as e:
+        raise TraceError(f"the model's outline: {e}") from None
+    return shapely.union_all(parts), transform
+
+
+def traced_fine(fine, supersample, block: dict, *, cutout_rgb, mask, region_mm,
+                transform: dict, palette_rgb, maps: TraceMaps | None = None) -> Traced:
+    """trace_line with the values of a colors record's trace block (tdmg.colors.trace_block:
+    line_index, blur_px, grow_px and opening_px, all in source pixels at the plan's scale),
+    inside = fine_inside(region_mm, transform, the mask's shape, supersample). region_mm
+    and transform: model_region's. The one call behind regions.png (tdmg.colors) and tdmg
+    flat --colors (tdmg.colored_flat), so both get the same map from the same inputs.
+    maps: trace_maps(cutout_rgb, mask, supersample, palette_rgb, block["blur_px"],
+    region_mm, transform) when the caller made them already (the result is the same; it
+    saves the full-size work); None makes them here. TraceError for a block of another
+    method or any invalid argument."""
+    if not isinstance(block, dict) or block.get("method") != TRACE_METHOD:
+        raise TraceError(f"the trace block's method must be {TRACE_METHOD}")
+    mask = np.asarray(mask, bool)
+    if maps is None:
+        maps = trace_maps(cutout_rgb, mask, supersample, palette_rgb, block["blur_px"],
+                          region_mm, transform)
+    return trace_line(fine, supersample, cutout_rgb=cutout_rgb, mask=mask,
+                      inside=maps.inside, palette_rgb=palette_rgb,
+                      line_index=block["line_index"], blur_px=block["blur_px"],
+                      grow_px=block["grow_px"], opening_px=block["opening_px"],
+                      classified=maps.classified)

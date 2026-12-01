@@ -38,6 +38,16 @@ defaults), and then:
    preview cuts the grooves on the fine map (cut_recorded_lines) and shows them in
    GAP_DISPLAY_RGB, a display color only, with a legend row (lines_legend); labels.png
    stays the cleaned map without them.
+8. Under outlines trace only (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5):
+   the plan is drop's (labels.png is the drop plan's), and the core's color is the line
+   color (tdmg.color_plan's line_index; when the drop left the core no pixel, it is
+   appended to the palette with count 0, as it has no pixel in labels.png). The record's
+   trace block (trace_block; schema tdmg.colors/6, methods.trace, and the rules
+   color.outline.trace_blur_px and flat.smooth.sigma_px in the identity) holds the values
+   the trace runs with. The preview traces the line on the fine map
+   (tdmg.color_trace.traced_fine, inside the model's outline S from model_region) and adds
+   a legend row (trace_legend); tdmg flat --colors calls the same function on the same
+   inputs.
 
 It writes labels.png, regions.png and colors.json (the record, last) into a new or empty
 folder, through tdmg.records.write_outputs. Everything is computed and encoded in memory
@@ -70,6 +80,7 @@ from tdmg.color import (
     ColorError,
     changed_mask,
     printable_limits_px,
+    srgb_to_lab,
 )
 from tdmg.color_config import (
     SMOOTH_RULE,
@@ -81,6 +92,7 @@ from tdmg.color_config import (
     palette_cap,
     recorded_settings,
     resolve_color_config,
+    traces,
 )
 from tdmg.color_lines import (
     GAPS_METHOD,
@@ -93,6 +105,15 @@ from tdmg.color_lines import (
 )
 from tdmg.color_outline import SHADE_METHOD
 from tdmg.color_plan import final_color, plan_colors
+from tdmg.color_trace import (
+    BLUR_RULE,
+    TRACE_METHOD,
+    TraceError,
+    model_region,
+    trace_maps,
+    traced_fine,
+    traced_width_px,
+)
 from tdmg.profiles import PrinterProfile
 from tdmg.records import (
     RecordError,
@@ -123,11 +144,14 @@ from tdmg.smoothing import (
 # the line rules (LINES_RULES) in identity.rules; only a thin_lines widen or gap plan is
 # written as /5 (a gap plan's lines block has mode "gap", and its methods.lines is
 # GAPS_METHOD; docs/plans/2026-11-23-gap-lines.md, Task 2), so a remove plan stays the /4
-# record it was before the line step existed.
+# record it was before the line step existed. tdmg.colors/6
+# (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) adds the trace block,
+# methods.trace and the two trace rules; only an outlines trace plan is written as /6.
 COLORS_ALGORITHM_VERSION = "colors-2"
 REMOVE_RECORD_SCHEMA = "tdmg.colors/4"     # thin_lines remove (or absent)
 WIDEN_RECORD_SCHEMA = "tdmg.colors/5"      # thin_lines widen or gap
-RECORD_SCHEMAS = (REMOVE_RECORD_SCHEMA, WIDEN_RECORD_SCHEMA)
+TRACE_RECORD_SCHEMA = "tdmg.colors/6"      # outlines trace
+RECORD_SCHEMAS = (REMOVE_RECORD_SCHEMA, WIDEN_RECORD_SCHEMA, TRACE_RECORD_SCHEMA)
 RECORD_NAME = "colors.json"
 # The printer profile tdmg colors plans for (its palette cap and nozzle); tdmg job run uses
 # the same one.
@@ -226,6 +250,38 @@ GAPS_CUTS_NOTHING = ("it cuts no pixel: no pixel of the model is left within its
 GAPS_NONE_FOUND = ("thin_lines gap: no thin line was found, so no groove is cut; "
                    "gap_width_mm also sets which lines are found (lines about that wide), "
                    "so a width far from the drawn lines' finds none")
+
+# --- outlines trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) -------------
+# The rules the trace reads (identity.rules under trace only): the blur, and the R1 outline
+# smoothing that sets the model's outline S, to which the line is clipped. The width is the
+# setting outline_width_mm (hashed as a setting, as under keep), and the opening is the
+# cleanup's rule, already in identity.rules.
+TRACE_RULES = (BLUR_RULE, SMOOTH_RULE)
+TRACE_SILHOUETTE = ("the model's outline S: tdmg.flat.silhouette at flat.smooth.sigma_px, "
+                    "cleaned (flat.sliver.opening_width, flat.island.min_square_side), "
+                    "sampled at the fine pixel centres")
+TRACE_DRAWN_AFTER = "cleanup and smoothing, on the fine map"
+TRACE_NOTE = ("traced after smoothing, on the fine map: the line is the image's own (blurred "
+              "by color.outline.trace_blur_px, upsampled bicubically, nearest final color in "
+              "CIELAB), thickened by grow_mm on each side and clipped to the model, then "
+              "every color is opened at flat.sliver.opening_width; a color narrower than "
+              "that between lines becomes line. grow_mm comes from traced_width_px, the "
+              "median width of the traced line itself (the approved prototype measured the "
+              "median of the drawn line), not from the outline family's stroke_width_px, "
+              "which counts the blurred fringe tones as family and is its 90th percentile. "
+              "Lines drawn thinner than traced_width_px end below width_mm, and one thinner "
+              "than the opening less 2 x grow_mm is removed by the opening. Printing a line "
+              "this thin is untested.")
+TRACE_LEGEND = ("traced line {hex}: median width {w:.2f} px ({wmm:.3f} mm), thickened {e:.3f} mm a "
+                "side to at least {W:g} mm where drawn that wide, colors opened at "
+                "{opening:g} mm on the fine map (outlines: trace); untested in print")
+# Refused: no fine pixel inside the model takes the line color, so there is nothing to
+# trace (as color_outline.TRACE_NO_STROKE for the family).
+TRACE_NO_LINE = ("outlines: trace: no fine pixel inside the model takes the line color, so "
+                 "there is no line to trace")
+# The line color's final palette row in regions.png. Display only.
+TRACE_ROW_NOTE = "traced line"
+TRACE_ROW_APPENDED = "traced line (not in labels.png)"
 
 
 def legend_rows(edges: str) -> list[str]:
@@ -328,7 +384,11 @@ def colors_identity(*, methods: dict, selection_id: str, cutout_pixels_sha256: s
     only the six line rules (LINES_RULES: color.lines.host_share and min_elongation, added
     with the line step, docs/plans/2026-11-19-widen-lines.md Task 5, and the four ridge
     rules, loop_path_factor, run_tolerance, close_reach and ridge_smooth, added after the
-    Codex review of the fixes). The preview's
+    Codex review of the fixes), and under outlines trace only the two trace rules
+    (TRACE_RULES: color.outline.trace_blur_px, and flat.smooth.sigma_px, which sets the
+    model's outline S the line is clipped to), with methods.trace (TRACE_METHOD) in
+    methods; the trace's width is outline_width_mm, hashed as a setting as before. Outside
+    trace, the preview's
     outer outline (flat.smooth.sigma_px) is display only and not part of it. The edges
     sigma is hashed only there; `exact` has no rule and sigma 0 by definition.
     supersample: the fine map's factor. The environment is never part of it.
@@ -479,7 +539,8 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
                    edges: str, vanished: set[int], extracted: list[dict],
                    outline: dict, shade: list[dict],
                    not_ready_reason: str | None, outer: np.ndarray,
-                   lines_row: str | None = None, gap_row: str | None = None
+                   lines_row: str | None = None, gap_row: str | None = None,
+                   trace_row: str | None = None, line_index: int | None = None
                    ) -> np.ndarray:
     """The review preview: two panels side by side, then the swatch strip.
 
@@ -509,8 +570,12 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
     lines_legend): the caller has cut the grooves on fine with the label len(palette),
     which the right panel shows in GAP_DISPLAY_RGB, and the row, with a swatch of that
     color, comes right after the extracted colors' rows (before the merge hint, which so
-    still wraps; the extracted swatches keep their place). When the plan is not ready, a
-    last row gives the reason (not_ready_line).
+    still wraps; the extracted swatches keep their place). trace_row and line_index
+    (outlines trace only): the caller has traced the line on fine (traced_fine); the
+    palette row line_index notes TRACE_ROW_NOTE (TRACE_ROW_APPENDED when its count is 0:
+    appended, with no pixel in labels.png), and trace_row (trace_legend) comes where
+    lines_row does. When the plan is not ready, a last row gives the reason
+    (not_ready_line).
     """
     h, w = mask.shape
     p = PREVIEW_SCALE
@@ -530,6 +595,8 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
     for e in palette:
         notes = (["base"] if e["base"] else []) + (
             ["vanished in smoothing"] if e["index"] in vanished else [])
+        if line_index is not None and e["index"] == line_index:
+            notes.append(TRACE_ROW_APPENDED if e["count"] == 0 else TRACE_ROW_NOTE)
         rows.append((e["rgb"], f"{e['index']}  {e['hex']}  {e['share']:6.1%}  "
                                + "  ".join(notes)))
     rows.append((None, EXTRACTED_HEADING.format(n=len(extracted))))
@@ -543,6 +610,8 @@ def _regions_image(cutout_rgb: np.ndarray, mask: np.ndarray, palette: list[dict]
         rows.append((None, line))
     if lines_row is not None:
         rows.append((None, lines_row))
+    if trace_row is not None:
+        rows.append((None, trace_row))
     if not_ready_reason is not None:
         # The flagged pairs have their own rows above; the reason's list of them is not
         # repeated here (the record and the CLI keep the whole reason).
@@ -568,14 +637,17 @@ def shade_pair_lines(shade: list[dict]) -> list[str]:
 def extracted_text(e: dict, outline: dict, shade: list[dict], extracted: list[dict]) -> str:
     """An extracted color's fate and flags, for the preview and the CLI: outline-family
     members say so, with their thinness (the core: "outline core, kept as final i" when it
-    is in the final palette), a merge into a color that cleanup then removed says so, and a
-    color in a flagged shade pair names its partners. extracted: the record's extraction
-    palette (for the merges' targets)."""
+    is in the final palette; under outlines trace "outline core, the traced line, final
+    i"), a merge into a color that cleanup then removed says so, and a color in a flagged
+    shade pair names its partners. extracted: the record's extraction palette (for the
+    merges' targets)."""
     i = e["index"]
     if i in outline["family"]:
         thin = f"thin {outline['thinness'][i]:.1%}"
         if i != outline["core"]:
             text = f"outline ({thin})"
+        elif outline["outlines"] == "trace" and e["fate"] == "final":
+            text = f"outline core ({thin}), the traced line, final {e['final_index']}"
         elif e["fate"] == "final":
             text = f"outline core ({thin}), kept as final {e['final_index']}"
         elif e["fate"] == "outline":
@@ -691,11 +763,17 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
     gap = cuts_gaps(settings)
     cleaned, log = plan.cleaned, plan.log
     n_ext = len(extracted.hex)
-    k = len(cleaned.hex)
+    # Under trace, an appended line color is one more palette entry (with no pixel).
+    k = len(cleaned.hex) + (1 if plan.line_appended else 0)
     if k >= LABELS_OUTSIDE:     # extract is capped below it (tdmg.color_config.MAX_EXTRACT)
         raise ColorsError(f"{k} colors do not fit an 8-bit labels.png with "
                           f"{LABELS_OUTSIDE} outside")
     check_base(settings["base"], k)
+    if plan.line_appended and settings["base"] == plan.line_index:
+        # The appended line has no pixel in labels.png, so it cannot be the base body.
+        raise ColorsError(f"base {plan.line_index} is the traced line's color, which is "
+                          "appended with no pixel in labels.png (outlines: trace); choose a "
+                          "color that has an area, or auto")
     base_index = 0 if settings["base"] == "auto" else settings["base"]
     ready = k <= settings["colors"]
     reason = None if ready else not_ready_reason(
@@ -734,7 +812,26 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
                        cleaned.labels).astype(np.uint8)
     palette = [{"index": i, "hex": cleaned.hex[i], "rgb": cleaned.rgb[i].tolist(),
                 "lab": cleaned.lab[i].tolist(), "share": cleaned.shares[i],
-                "count": cleaned.counts[i], "base": i == base_index} for i in range(k)]
+                "count": cleaned.counts[i], "base": i == base_index}
+               for i in range(len(cleaned.hex))]
+    if plan.line_appended:
+        li, rgb = plan.line_index, np.asarray(outline.core_rgb, np.uint8)
+        palette.append({"index": li, "hex": extracted.hex[core], "rgb": rgb.tolist(),
+                        "lab": srgb_to_lab(rgb[None].astype(np.float64))[0].tolist(),
+                        "share": 0.0, "count": 0, "base": li == base_index})
+    trace_record = region = transform = maps = None
+    palette_rgb = np.array([p["rgb"] for p in palette], np.uint8)
+    if traces(settings):
+        # The model's outline S and the full-size maps (S on the fine map and the
+        # classification), once: the trace block's width and the preview both use them.
+        try:
+            region, transform = model_region(sel.mask, width_mm, rules, printer)
+            maps = trace_maps(sel.cutout_rgb, sel.mask, supersample, palette_rgb,
+                              _trace_rule(rules, BLUR_RULE), region, transform)
+            trace_record = trace_block(plan, settings, rules, mm_per_px, limits, supersample,
+                                       sel.cutout_rgb, sel.mask, palette_rgb, maps)
+        except TraceError as e:
+            raise ColorsError(f"outlines: trace: {e}") from None
     # The preview's outer outline is R1's smoothed one (Task 7e-b); display only, so its
     # sigma is recorded under "preview", not in the identity.
     outer_sigma = float(rules[SMOOTH_RULE].default)
@@ -745,6 +842,15 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
             fine = cut_recorded_lines(fine, smoothed.supersample, lines_record, k)
         elif lines_record is not None:
             fine = draw_recorded_lines(fine, smoothed.supersample, lines_record)
+        elif trace_record is not None:
+            # The same call, on the same inputs, as tdmg flat --colors (tdmg.colored_flat).
+            try:
+                fine = traced_fine(fine, smoothed.supersample, trace_record,
+                                   cutout_rgb=sel.cutout_rgb, mask=sel.mask,
+                                   region_mm=region, transform=transform,
+                                   palette_rgb=palette_rgb, maps=maps).fine
+            except TraceError as e:
+                raise ColorsError(f"outlines: trace: {e}") from None
         legend = None if lines_record is None else lines_legend(lines_record)
         regions = _regions_image(sel.cutout_rgb, sel.mask, palette, fine,
                                  smoothed.supersample, changed_mask(plan.banded, cleaned),
@@ -752,7 +858,10 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
                                  extraction_palette, outline_record, shade_record, reason,
                                  outline_preview_mask(sel.mask, outer_sigma),
                                  lines_row=lines_notice(lines_record) if gap else legend,
-                                 gap_row=legend if gap else None)
+                                 gap_row=legend if gap else None,
+                                 **({} if trace_record is None else
+                                    {"trace_row": trace_legend(trace_record, mm_per_px),
+                                     "line_index": trace_record["line_index"]}))
         files = {"labels.png": png_bytes(labels8), "regions.png": png_bytes(regions)}
 
     methods = {"colors": COLORS_ALGORITHM_VERSION, "quantize": METHOD,
@@ -769,6 +878,9 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
     if lines_record is not None:
         methods["lines"] = lines_record["method"]     # LINES_METHOD, or GAPS_METHOD
         used_rules.update({rid: lines_record["rules"][rid] for rid in LINES_RULES})
+    if trace_record is not None:
+        methods["trace"] = trace_record["method"]      # TRACE_METHOD
+        used_rules.update(trace_record["rules"])
     limits_record = json_plain(dataclasses.asdict(limits))
     identity = colors_identity(
         methods=methods, selection_id=sel.record["selection_id"],
@@ -778,7 +890,8 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
         nozzle_diameter_mm=limits.nozzle_diameter_mm, rules=used_rules,
         supersample=supersample)
     record = {
-        "schema": WIDEN_RECORD_SCHEMA if lines_record is not None else REMOVE_RECORD_SCHEMA,
+        "schema": (TRACE_RECORD_SCHEMA if trace_record is not None else
+                   WIDEN_RECORD_SCHEMA if lines_record is not None else REMOVE_RECORD_SCHEMA),
         "tdmg_version": __version__ if render else None,
         "algorithm": COLORS_ALGORITHM_VERSION,
         "colors_id": colors_id(identity), "identity": identity,
@@ -817,6 +930,9 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
         # other color, drawn (widen) or cut as grooves (gap) on the fine map after cleanup
         # and smoothing.
         **({} if lines_record is None else {"lines": lines_record}),
+        # Under outlines trace only (trace_block): the values the line is traced with on
+        # the fine map, by the preview and by tdmg flat --colors.
+        **({} if trace_record is None else {"trace": trace_record}),
         # The extraction (quantize at extract colors). dropped: palette colors the final
         # nearest reassignment left empty.
         "quantize": {"iterations": extracted.iterations, "converged": extracted.converged,
@@ -1060,6 +1176,71 @@ def lines_legend(block: dict) -> str:
     skipped = len(block["items"]) - drawn
     return LINES_LEGEND.format(drawn=drawn, width=block["width_mm"],
                                skipped=f", {skipped} found but not drawn" if skipped else "")
+
+
+def _trace_rule(rules: dict, rule_id: str) -> float:
+    """A trace rule's default (TRACE_RULES, both in px) as a float, after checking that it
+    is in the registry, in px, finite and at least 0. Raises ColorsError otherwise."""
+    if rule_id not in rules:
+        raise ColorsError(f"rule {rule_id} is not in the rules registry")
+    rule = rules[rule_id]
+    if rule.unit != "px":
+        raise ColorsError(f"{rule_id} must be in 'px', got {rule.unit!r}")
+    value = float(rule.default)
+    if not math.isfinite(value) or value < 0:
+        raise ColorsError(f"{rule_id} must be finite and at least 0, got {value}")
+    return value
+
+
+def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersample: int,
+                cutout_rgb, mask, palette_rgb, maps) -> dict:
+    """The record's trace block under outlines trace (docs/plans/2026-12-01-traced-outline-
+    and-hole.md, Task 5), keys in this order:
+
+    method: TRACE_METHOD. line_index, appended: the plan's (tdmg.color_plan: the final
+    palette entry with the core's color, or one appended past the last). line_hex, core:
+    the outline core's hex and extraction index. traced_width_px: the traced line's own
+    width w, tdmg.color_trace.traced_width_px (the median, TRACED_WIDTH_PERCENTILE, of the
+    ridge widths of the fine pixels that take the line color inside the model's outline S,
+    before growth; cutout_rgb, mask, the final palette's rgb (palette_rgb) and maps,
+    tdmg.color_trace.trace_maps on model_region's outline with the blur rule, are its
+    inputs, the same the preview's trace reads), and
+    traced_width_mm = w x mm_per_px. Not the outline family's stroke_width_px: that is the
+    90th percentile and counts the blurred fringe tones as family (4.0 px against about
+    2.5 px traced on tests/test_colors.py's soft_cartoon, which left the grown line below
+    the opening; controller's decision 2026-12-01). The rebuild in verify_colors computes
+    it again and compares it exactly. width_mm: the setting outline_width_mm, W.
+    grow_mm = max(0, (W - w x mm_per_px) / 2), the growth on each side, and
+    grow_px = grow_mm / mm_per_px. blur_px: color.outline.trace_blur_px.
+    opening_px = flat.sliver.opening_width / mm_per_px. Every width is at the plan's scale
+    (mm_per_px), as under keep (plan, question 5), so the preview and the build trace the
+    same line. rules: the two TRACE_RULES' values. silhouette, traced_after, notes: what the
+    line is clipped to, when it is traced, and TRACE_NOTE."""
+    o = plan.outline
+    values = {rid: _trace_rule(rules, rid) for rid in TRACE_RULES}
+    w = traced_width_px(cutout_rgb, mask, supersample, np.asarray(palette_rgb, np.uint8),
+                        plan.line_index, values[BLUR_RULE], maps.inside,
+                        classified=maps.classified)
+    if w is None:
+        raise ColorsError(TRACE_NO_LINE)
+    width = settings["outline_width_mm"]
+    grow_mm = max(0.0, (width - w * mm_per_px) / 2)
+    return {"method": TRACE_METHOD, "line_index": plan.line_index,
+            "line_hex": plan.extracted.hex[o.core], "core": o.core,
+            "appended": plan.line_appended, "traced_width_px": w,
+            "traced_width_mm": w * mm_per_px, "width_mm": width, "grow_mm": grow_mm,
+            "grow_px": grow_mm / mm_per_px, "blur_px": values[BLUR_RULE],
+            "opening_px": limits.opening_width_mm / mm_per_px, "rules": values,
+            "silhouette": TRACE_SILHOUETTE, "traced_after": TRACE_DRAWN_AFTER,
+            "notes": [TRACE_NOTE]}
+
+
+def trace_legend(block: dict, mm_per_px: float) -> str:
+    """The preview's (and the CLI's) row about the traced line (TRACE_LEGEND). The opening
+    is shown in mm: opening_px x mm_per_px, the plan's scale (the record's mm_per_px)."""
+    return TRACE_LEGEND.format(hex=block["line_hex"], w=block["traced_width_px"],
+                               wmm=block["traced_width_mm"], e=block["grow_mm"],
+                               W=block["width_mm"], opening=block["opening_px"] * mm_per_px)
 
 
 def not_ready_reason(n_final: int, colors: int, n_merges: int, cap: int, *,

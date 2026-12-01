@@ -377,7 +377,7 @@ def test_every_color_in_the_family_is_refused(q):
 
 
 def test_a_bad_outlines_value_is_refused(q):
-    with pytest.raises(ColorError, match="outlines must be drop or keep"):
+    with pytest.raises(ColorError, match="outlines must be drop, keep or trace"):
         run(q, outline_color="none", outlines="hide")
 
 
@@ -599,3 +599,31 @@ def test_a_negative_ratio_rule_is_refused(q):
     rules[KEEP_RATIO_RULE] = rules[KEEP_RATIO_RULE].model_copy(update={"default": -1.0})
     with pytest.raises(ColorError, match="must be 0 or more"):
         run(q, rules=rules)
+
+
+# --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 4) -----------
+
+def test_trace_drops_like_drop_and_draws_no_band(q):
+    dropped, d = run(q, outlines="drop")
+    traced, t = run(q, outlines="trace")
+    assert np.array_equal(dropped.labels, traced.labels)
+    assert t.band is None and t.keep_width_mm is None and t.specks is None
+    assert t.family == d.family and t.core == d.core
+    assert t.stroke_width_px == d.stroke_width_px
+    assert t.notes[0] == d.notes[0] and "outlines: trace" in t.notes[-1]
+    assert "width" not in t.notes[-1]          # the trace block holds the traced width
+    assert len(t.notes) == 2 and t.method == OUTLINE_METHOD
+
+
+def test_trace_with_no_family_is_refused(q):
+    with pytest.raises(ColorError, match="outlines: trace needs an outline"):
+        run(q, outline_color="none", outlines="trace")
+
+
+def test_trace_with_a_family_of_no_thin_pixel_is_refused(q, monkeypatch):
+    # stroke_width_px is None exactly when the family has no thin pixel.
+    import tdmg.color_outline as co
+    monkeypatch.setattr(co, "stroke_width_px", lambda *a, **k: None)
+    with pytest.raises(ColorError, match="the outline family has no thin pixel"):
+        run(q, outlines="trace")
+    run(q, outlines="drop")                      # drop and keep accept it, as before

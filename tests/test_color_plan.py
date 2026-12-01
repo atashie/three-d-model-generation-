@@ -256,3 +256,42 @@ def test_under_keep_a_merge_into_a_core_with_no_wide_area_is_allowed():
     # The other merges still apply alongside it.
     p = cartoon_plan((rgb, mask), outlines="keep", merge=((w, b), (r, b)))
     assert set(p.cleaned.hex) == {"#0a0a0a"}
+
+
+# --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 4) -----------
+
+def test_trace_reuses_the_core_when_it_is_final():
+    p = cartoon_plan(outlines="trace")                 # the pupil keeps the core final
+    core = p.outline.core
+    assert p.fate[core] == "final" and p.line_index == p.final_index[core]
+    assert p.line_appended is False
+    assert p.cleaned.hex[p.line_index] == p.extracted.hex[core]
+    drop = cartoon_plan()
+    assert np.array_equal(p.cleaned.labels, drop.cleaned.labels)
+    assert p.fate == drop.fate and p.final_index == drop.final_index
+    assert drop.line_index is None and drop.line_appended is False
+
+
+def test_trace_appends_the_core_when_drop_left_it_no_pixel():
+    from test_color_outline import PUPIL, RED, cartoon
+    rgb, mask = cartoon()
+    rgb[PUPIL] = RED                                   # no wide core area
+    p = cartoon_plan((rgb, mask), outlines="trace")
+    core = p.outline.core
+    assert p.line_appended is True
+    assert p.line_index == len(p.cleaned.hex)
+    assert p.fate[core] == "final" and p.final_index[core] == p.line_index
+    drop = cartoon_plan((rgb, mask))
+    assert np.array_equal(p.cleaned.labels, drop.cleaned.labels)
+    assert drop.line_index is None and drop.fate[core] == "outline"
+
+
+def test_under_trace_a_merge_into_a_core_left_with_no_pixel_is_refused():
+    from test_color_outline import PUPIL, RED, cartoon
+    rgb, mask = cartoon()
+    rgb[PUPIL] = RED
+    p = cartoon_plan((rgb, mask), outlines="trace")
+    b, w = _ix(p, "black"), _ix(p, "white")
+    with pytest.raises(ColorConfigError, match=rf"merge \[{w}, {b}\]: color {b}, the outline "
+                                               "core, has no pixel left"):
+        cartoon_plan((rgb, mask), outlines="trace", merge=((w, b),))

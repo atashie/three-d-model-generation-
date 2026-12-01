@@ -642,3 +642,28 @@ def test_colors_reports_the_outline_family_and_shade_pairs(tmp_path):
             "file") in text
     assert "final 0; shade pair with 1" in text
     assert "consider merge: [[1, 0]]" in text
+
+
+def test_colors_prints_the_trace_row_under_trace(tmp_path):
+    # docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5: the preview's legend row.
+    from test_colors import TRACE_CONFIG, soft_cartoon
+
+    from tdmg.colors import trace_legend
+    img = _img(tmp_path, soft_cartoon(), "cartoon.png")
+    sel = tmp_path / "sel"
+    r = runner.invoke(app, ["select", str(img), "--out", str(sel), "--keep-at", "30,70"])
+    assert r.exit_code == 0, r.output
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(TRACE_CONFIG)
+    out = tmp_path / "trace"
+    r = runner.invoke(app, ["colors", str(sel), "--width-mm", "11", "--out", str(out),
+                            "--config", str(cfg)])
+    assert r.exit_code == 0, r.output
+    rec = json.loads((out / "colors.json").read_bytes())
+    assert rec["schema"] == "tdmg.colors/6"
+    assert trace_legend(rec["trace"], rec["mm_per_px"]) in _plain(r.stdout)
+    assert "the traced line, final" in _plain(r.stdout)
+    (tmp_path / "roadie").mkdir()
+    r = _colors(_selection(tmp_path / "roadie"), tmp_path / "drop")
+    assert r.exit_code == 0, r.output
+    assert "traced line" not in r.stdout

@@ -38,6 +38,7 @@ from tdmg.color_outline import (
     THIN_SHARE_RULE,
     handle_outlines,
 )
+from tdmg.color_trace import BLUR_RULE, TRACE_METHOD
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     GAP_DISPLAY_RGB,
@@ -62,6 +63,7 @@ from tdmg.colors import (
     mask_mm_per_px,
     not_ready_reason,
     swatch_box,
+    trace_legend,
 )
 from tdmg.colors_verify import VerifiedColors, verify_colors
 from tdmg.flat import mask_outline, to_model
@@ -487,7 +489,8 @@ def _swap_counts(r):
     (lambda r: r["identity"]["rules"].update({"flat.sliver.opening_width": 0.5}),
      "colors_id does not match"),
     (lambda r: r.pop("identity"), "identity"),
-    (lambda r: r.update(schema="tdmg.colors/1"), "not a tdmg.colors/4 or tdmg.colors/5 record"),
+    (lambda r: r.update(schema="tdmg.colors/1"),
+     "not a tdmg.colors/4, tdmg.colors/5 or tdmg.colors/6 record"),
     (lambda r: r["palette"].pop(), "final_index is not the final palette entry"),
     (lambda r: r["palette"][1].update(index=5), "palette indices are not 0..k-1"),
     (lambda r: r["palette"][0].update(hex="#000000"), "is not its rgb"),
@@ -2718,3 +2721,271 @@ def test_a_gap_plan_that_finds_no_line_says_so_and_why(tmp_path):
 
 def test_widen_has_no_notice(lined):
     assert lines_notice(lined[2]["lines"]) is None
+
+
+# --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) -------------
+
+TRACE_KEYS = ["method", "line_index", "line_hex", "core", "appended", "traced_width_px",
+              "traced_width_mm", "width_mm", "grow_mm", "grow_px", "blur_px", "opening_px",
+              "rules", "silhouette", "traced_after", "notes"]
+
+
+def soft_cartoon(pupil=True):
+    """green_cartoon softened like a JPEG (a blur inside the mask), black outline."""
+    rgba = green_cartoon()
+    if not pupil:
+        from test_color_outline import PUPIL
+        rgba[PUPIL][..., :3] = (37, 86, 27)
+    rgb = cv2.GaussianBlur(rgba[..., :3], (0, 0), 0.7)
+    return np.dstack([np.where(rgba[..., 3:] == 255, rgb, 0), rgba[..., 3]])
+
+
+# The fixtures' config: outline_width_mm at its default (0.5 mm). With the outline family's
+# stroke width (4.0 px here, fringe tones included) as w, the growth was 0.5 px a side and
+# cleanup removed the whole 2 px line; w is now the traced line's own median width
+# (tdmg.color_trace.traced_width_px), so the line grows past the opening.
+TRACE_CONFIG = b"outlines: trace\n"
+TRACE_WIDTH_MM = 0.5
+
+
+def _traced(folder, rgba, text=TRACE_CONFIG):
+    sel = write_sel(folder / "sel", rgba, SelectionSpec(keep_at=((30, 70),)))
+    cfg = folder / "c.yaml"
+    cfg.write_bytes(text)
+    return sel, folder / "out", run(sel, folder / "out", width_mm=11.0, config_path=cfg)
+
+
+@pytest.fixture(scope="module")
+def traced(tmp_path_factory):
+    return _traced(tmp_path_factory.mktemp("traced"), soft_cartoon())
+
+
+@pytest.fixture(scope="module")
+def traced_appended(tmp_path_factory):
+    return _traced(tmp_path_factory.mktemp("traced_app"), soft_cartoon(pupil=False))
+
+
+def test_trace_record_block_identity_and_schema(traced):
+    sel, out, rec = traced
+    assert rec["schema"] == "tdmg.colors/6"
+    assert rec["methods"]["trace"] == TRACE_METHOD == rec["identity"]["methods"]["trace"]
+    rules = rec["identity"]["rules"]
+    assert rules[BLUR_RULE] == 0.8 and rules["flat.smooth.sigma_px"] == 2.5
+    b = rec["trace"]
+    assert sorted(b) == sorted(TRACE_KEYS)     # colors.json is written with sorted keys
+    o = rec["outline"]
+    assert b["line_hex"] == o["core_hex"] and b["core"] == o["core"]
+    assert b["traced_width_px"] < o["stroke_width_px"]     # the fringe tones are not line
+    assert b["traced_width_mm"] == b["traced_width_px"] * rec["mm_per_px"]
+    assert b["width_mm"] == rec["settings"]["settings"]["outline_width_mm"] == TRACE_WIDTH_MM
+    assert b["grow_mm"] == max(0.0, (TRACE_WIDTH_MM - b["traced_width_px"] * rec["mm_per_px"])
+                               / 2) > 0
+    assert b["grow_px"] == b["grow_mm"] / rec["mm_per_px"]
+    assert b["opening_px"] == 0.4 / rec["mm_per_px"]
+    assert b["appended"] is False                        # the pupil keeps the core final
+    assert rec["palette"][b["line_index"]]["hex"] == b["line_hex"]
+    assert o["keep_width"] is None and "lines" not in rec
+    verify_colors(out, sel)
+
+
+def test_trace_appends_the_line_when_the_core_has_no_pixel(traced_appended):
+    sel, out, rec = traced_appended
+    b, pal = rec["trace"], rec["palette"]
+    assert b["appended"] is True and b["line_index"] == len(pal) - 1
+    assert (pal[-1]["count"], pal[-1]["share"], pal[-1]["hex"]) == (0, 0.0, b["line_hex"])
+    assert len(pal) <= rec["identity"]["settings"]["colors"]
+    core = rec["extraction"]["palette"][b["core"]]
+    assert (core["fate"], core["final_index"]) == ("final", b["line_index"])
+    verify_colors(out, sel)
+
+
+def test_trace_keeps_the_drop_labels_and_paints_the_line_in_the_preview(traced, tmp_path):
+    sel, out, rec = traced
+    dropped = run(sel, tmp_path / "drop", width_mm=11.0, flags={"outlines": "drop"})
+    assert (np.asarray(Image.open(out / "labels.png"))
+            == np.asarray(Image.open(tmp_path / "drop" / "labels.png"))).all()
+    assert dropped["schema"] == REMOVE_RECORD_SCHEMA and "trace" not in dropped
+    assert "trace" not in dropped["methods"]
+    w = rec["input"]["width_px"]
+    line = tuple(rec["palette"][rec["trace"]["line_index"]]["rgb"])
+    for row in (30, 50, 70):                    # the middle line, columns 59-60
+        assert _right_panel_px(out / "regions.png", row, 60, w) == line
+        assert _right_panel_px(tmp_path / "drop" / "regions.png", row, 60, w) != line
+
+
+def test_the_appended_line_is_painted_in_the_preview(traced_appended):
+    _sel, out, rec = traced_appended
+    w = rec["input"]["width_px"]
+    line = tuple(rec["palette"][rec["trace"]["line_index"]]["rgb"])
+    for row in (30, 50, 70):
+        assert _right_panel_px(out / "regions.png", row, 60, w) == line
+
+
+def test_the_preview_map_is_traced_fine_of_the_verified_plan(traced, monkeypatch):
+    """regions.png and tdmg flat --colors use one function on the same inputs."""
+    import tdmg.color_trace as ct
+    sel, out, rec = traced
+    seen = []
+    real = ct.trace_line
+    monkeypatch.setattr(ct, "trace_line", lambda *a, **k: seen.append(real(*a, **k)) or seen[-1])
+    v = verify_colors(out, sel)
+    region, transform = ct.model_region(v.labels != OUTSIDE, v.width_mm, RULES, A1)
+    fine = smooth_labels(v.labels, v.sigma_px, v.supersample).fine
+    pal = np.array([p["rgb"] for p in v.palette], np.uint8)
+    t = ct.traced_fine(fine, v.supersample, rec["trace"], cutout_rgb=v.cutout_rgb,
+                       mask=v.labels != OUTSIDE, region_mm=region, transform=transform,
+                       palette_rgb=pal)
+    assert t.drawn_px > 0 and seen
+    assert not v.cutout_rgb.flags.writeable
+
+
+def test_the_preview_draws_exactly_the_traced_fine_map(traced, tmp_path, monkeypatch):
+    """The fine map that make_colors hands to the preview is traced_fine on the verified
+    plan's labels, cutout, mask and palette (what tdmg flat --colors passes)."""
+    import tdmg.color_trace as ct
+    sel, out, rec = traced
+    shown = []
+    real = tdmg.colors._regions_image
+    monkeypatch.setattr(tdmg.colors, "_regions_image",
+                        lambda *a, **k: shown.append(a[3]) or real(*a, **k))
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(TRACE_CONFIG)
+    again = run(sel, tmp_path / "again", width_mm=11.0, config_path=cfg)
+    assert again["regions_pixels_sha256"] == rec["regions_pixels_sha256"]
+    monkeypatch.undo()
+    v = verify_colors(out, sel)
+    mask = v.labels != OUTSIDE
+    region, transform = ct.model_region(mask, v.width_mm, RULES, A1)
+    fine = smooth_labels(v.labels, v.sigma_px, v.supersample).fine
+    t = ct.traced_fine(fine, v.supersample, v.record["trace"], cutout_rgb=v.cutout_rgb,
+                       mask=mask, region_mm=region, transform=transform,
+                       palette_rgb=np.array([p["rgb"] for p in v.palette], np.uint8))
+    assert len(shown) == 1 and np.array_equal(shown[0], t.fine)
+    assert (t.fine != fine).any()
+
+
+@pytest.mark.parametrize("field, value", [
+    ("grow_mm", 0.0), ("line_index", 0), ("appended", True), ("blur_px", 1.0),
+    ("traced_width_px", 3.0),
+    ("opening_px", 1.0), ("method", "traced-outline/0")])
+def test_verify_refuses_a_tampered_trace_block(traced, tmp_path, field, value):
+    sel, out, _rec = traced
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    r["trace"][field] = value
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match="trace"):
+        verify_colors(bad, sel, check_preview=False)
+
+
+def test_verify_refuses_a_trace_block_outside_trace_and_none_under_it(traced, cartoon_done,
+                                                                      tmp_path):
+    sel, out, rec = traced
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    del r["trace"]
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match="trace"):
+        verify_colors(bad, sel, check_preview=False)
+    _drec, dout, dsel = cartoon_done
+    bad2 = tmp_path / "bad2"
+    shutil.copytree(dout, bad2)
+    r = json.loads((bad2 / "colors.json").read_bytes())
+    r["trace"] = rec["trace"]
+    (bad2 / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match="trace"):
+        verify_colors(bad2, dsel, check_preview=False)
+
+
+def test_verify_refuses_a_trace_record_with_another_schema(traced, tmp_path):
+    sel, out, _rec = traced
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    r["schema"] = REMOVE_RECORD_SCHEMA
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match="tdmg.colors/6"):
+        verify_colors(bad, sel, check_preview=False)
+
+
+def test_verify_refuses_a_zero_count_palette_entry_outside_trace(done, sel, tmp_path):
+    _rec, out = done
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    r["palette"].append({**r["palette"][-1], "index": len(r["palette"]), "count": 0,
+                         "share": 0.0, "base": False})
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match="count 0"):
+        verify_colors(bad, sel, check_preview=False)
+
+
+def test_trace_text_in_the_legend_the_extracted_rows_and_the_cli(traced):
+    from tdmg.cli import _colors_lines
+    from tdmg.colors import extracted_text
+    _sel, _out, rec = traced
+    b = rec["trace"]
+    row = trace_legend(b, rec["mm_per_px"])
+    assert row == (f"traced line {b['line_hex']}: median width {b['traced_width_px']:.2f} "
+                   f"px ({b['traced_width_mm']:.3f} mm), thickened {b['grow_mm']:.3f} mm a side "
+                   f"to at least {b['width_mm']:g} mm where drawn that wide, colors opened "
+                   f"at {b['opening_px'] * rec['mm_per_px']:g} mm on the fine map "
+                   "(outlines: trace); untested in print")
+    assert row in _colors_lines(rec)
+    ext = rec["extraction"]["palette"]
+    text = extracted_text(ext[b["core"]], rec["outline"], rec["shade_pairs"], ext)
+    thin = f"thin {rec['outline']['thinness'][b['core']]:.1%}"
+    assert text == f"outline core ({thin}), the traced line, final {b['line_index']}"
+
+
+def test_trace_with_no_traced_line_pixel_is_refused(tmp_path, monkeypatch):
+    import tdmg.colors as colors_module
+    monkeypatch.setattr(colors_module, "traced_width_px", lambda *a, **k: None)
+    with pytest.raises(ColorsError, match="no fine pixel inside the model takes the line"):
+        _traced(tmp_path, soft_cartoon())
+
+
+
+def test_verify_recomputes_the_traced_width(traced, tmp_path):
+    """A trace block changed consistently (width, its mm, the growth in mm and px) passes
+    every form check and is refused only because the rebuild measures the width again."""
+    sel, out, rec = traced
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    b, m = r["trace"], r["mm_per_px"]
+    w = b["traced_width_px"] + 0.5
+    b["traced_width_px"], b["traced_width_mm"] = w, w * m
+    b["grow_mm"] = max(0.0, (b["width_mm"] - w * m) / 2)
+    b["grow_px"] = b["grow_mm"] / m
+    assert b["grow_mm"] != rec["trace"]["grow_mm"]
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    # Refused by the rebuild: the whole-record compare or the exact trace compare.
+    with pytest.raises(ColorsError, match=r"rebuilt from its identity at trace\."):
+        verify_colors(bad, sel, check_preview=False)
+
+
+def test_a_base_on_the_appended_line_is_refused(traced_appended, tmp_path):
+    li = traced_appended[2]["trace"]["line_index"]
+    with pytest.raises(ColorsError, match=f"base {li} is the traced line's color"):
+        _traced(tmp_path, soft_cartoon(pupil=False),
+                text=b"outlines: trace\nbase: " + str(li).encode() + b"\n")
+
+
+@pytest.mark.parametrize("mode, key, value", [("widen", "line_width_mm", 0.41),
+                                              ("gap", "gap_width_mm", 0.41)])
+def test_verify_refuses_trace_with_widen_or_gap(traced, tmp_path, mode, key, value):
+    sel, out, _rec = traced
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+    r = json.loads((bad / "colors.json").read_bytes())
+    for block in (r["identity"]["settings"], r["settings"]["settings"]):
+        block.update({"thin_lines": mode, key: value})
+    r["settings"]["sources"].update({"thin_lines": "config", key: "config"})
+    r["colors_id"] = colors_id(r["identity"])
+    (bad / "colors.json").write_bytes(json.dumps(r).encode())
+    with pytest.raises(ColorsError, match=f"outlines trace cannot be combined with "
+                                          f"thin_lines {mode}"):
+        verify_colors(bad, sel, check_preview=False)

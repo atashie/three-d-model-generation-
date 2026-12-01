@@ -46,6 +46,7 @@ from tdmg.color_config import (
     finds_lines,
     palette_cap,
     record_setting_keys,
+    traces,
     widens,
 )
 from tdmg.color_lines import GAPS_METHOD, LINES_METHOD
@@ -61,6 +62,7 @@ from tdmg.color_outline import (
     shade_pairs,
 )
 from tdmg.color_plan import FATES
+from tdmg.color_trace import BLUR_RULE, TRACE_METHOD
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     ENVIRONMENT_KEYS,
@@ -74,6 +76,11 @@ from tdmg.colors import (
     RECORD_NAME,
     RECORD_SCHEMAS,
     REMOVE_RECORD_SCHEMA,
+    TRACE_DRAWN_AFTER,
+    TRACE_NOTE,
+    TRACE_RECORD_SCHEMA,
+    TRACE_RULES,
+    TRACE_SILHOUETTE,
     UNRENDERED_FIELDS,
     WIDEN_RECORD_SCHEMA,
     ColorsError,
@@ -112,19 +119,32 @@ LINE_ITEM_KEYS = {"color", "color_hex", "host", "host_hex", "color_final", "host
 # A gap block: mode in addition, cut_after for drawn_after; its items have cut for drawn.
 GAP_LINES_KEYS = (LINES_KEYS - {"drawn_after"}) | {"mode", "cut_after"}
 GAP_ITEM_KEYS = (LINE_ITEM_KEYS - {"drawn"}) | {"cut"}
+# Under outlines trace, methods.trace too (docs/plans/2026-12-01-traced-outline-and-hole.md,
+# Task 5); trace is never combined with widen or gap (tdmg.color_config).
+TRACE_METHODS = {**SUPPORTED_METHODS, "trace": TRACE_METHOD}
+# The trace block's keys, in the order tdmg.colors.trace_block makes them (colors.json is
+# written with sorted keys, so only the set is checked).
+TRACE_KEYS = ("method", "line_index", "line_hex", "core", "appended", "traced_width_px",
+              "traced_width_mm", "width_mm", "grow_mm", "grow_px", "blur_px", "opening_px",
+              "rules", "silhouette", "traced_after", "notes")
 
 
 def supported_methods(settings) -> dict:
     """The methods a record must name: SUPPORTED_METHODS, plus methods.lines under
-    thin_lines widen (WIDEN_METHODS) or gap (GAP_METHODS)."""
+    thin_lines widen (WIDEN_METHODS) or gap (GAP_METHODS), or methods.trace under outlines
+    trace (TRACE_METHODS)."""
+    if traces(settings):
+        return TRACE_METHODS
     if widens(settings):
         return WIDEN_METHODS
     return GAP_METHODS if cuts_gaps(settings) else SUPPORTED_METHODS
 
 
 def record_schema(settings) -> str:
-    """The schema a record must have: tdmg.colors/5 under thin_lines widen or gap, else
-    /4."""
+    """The schema a record must have: tdmg.colors/6 under outlines trace, tdmg.colors/5
+    under thin_lines widen or gap, else /4."""
+    if traces(settings):
+        return TRACE_RECORD_SCHEMA
     return WIDEN_RECORD_SCHEMA if finds_lines(settings) else REMOVE_RECORD_SCHEMA
 
 
@@ -139,6 +159,8 @@ class VerifiedColors:
     widen and thin_lines and gap_width_mm under gap; absent, thin_lines means remove).
     base_index: the base color's index. sigma_px and supersample: what smooth_labels needs
     to recompute the fine map. width_mm and mm_per_px: the scale the cleanup used.
+    cutout_rgb: the selection's cutout (read-only), which the trace reads under outlines
+    trace (tdmg.color_trace.traced_fine).
     """
 
     record: dict
@@ -150,6 +172,7 @@ class VerifiedColors:
     supersample: int
     width_mm: float
     mm_per_px: float
+    cutout_rgb: np.ndarray | None = None
 
 
 def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
@@ -163,13 +186,14 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     R1 outline, so a caller cannot skip it by leaving an argument out.
 
     Checks, in order:
-    1. colors.json is UTF-8 JSON with schema tdmg.colors/4 or /5 (RECORD_SCHEMAS) and an
-       identity block; colors_id is colors_id(identity). The plan is ready: ready is true
-       (a plan written with ready false is refused with its reason). The schema is /5
-       exactly when the identity's settings have thin_lines widen or gap (record_schema).
+    1. colors.json is UTF-8 JSON with schema tdmg.colors/4, /5 or /6 (RECORD_SCHEMAS) and
+       an identity block; colors_id is colors_id(identity). The plan is ready: ready is true
+       (a plan written with ready false is refused with its reason). The schema is /6
+       exactly when the identity's settings have outlines trace, /5 exactly when they have
+       thin_lines widen or gap (record_schema).
     2. The identity's values have valid types: settings as ColorConfig takes them (colors
        an int, extract an int 2..MAX_EXTRACT, edges a preset, base auto or a non-bool int,
-       outlines drop or keep, outline_color auto, none or a list, merge a list of valid
+       outlines drop, keep or trace, outline_color auto, none or a list, merge a list of valid
        pairs), supersample an int >= 1, width_mm finite and above 0, the rules exactly the
        two cleanup rules, the edges preset's rule (none for exact), the two shade rules,
        the thin share when outline_color is auto, and the wide-area ratio
@@ -182,7 +206,9 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
        gap_width_mm exactly when it is gap (record_setting_keys), and the record's sources
        the same keys. Under widen the methods include methods.lines (LINES_METHOD), under
        gap methods.lines GAPS_METHOD, and under both the six line rules; under remove
-       neither.
+       neither. Under outlines trace the methods include methods.trace (TRACE_METHOD) and
+       the rules color.outline.trace_blur_px and flat.smooth.sigma_px (TRACE_RULES); trace
+       with widen or gap is refused.
        As when resolving: extract >= colors, and check_extraction_indices against
        extraction.n_extracted (an int 1..extract), outline.family (sorted, distinct indices
        below it) and outline.core.
@@ -193,7 +219,9 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
        method, thresholds) and the merges' pairs.
     4. The palette: indices 0..k-1; each hex is the "#rrggbb" of its rgb (ints 0..255);
        counts do not increase; base_index and the base flags agree with settings.base;
-       k is at most settings.colors (as ready says). The extraction palette: indices
+       k is at most settings.colors (as ready says); a count of 0 only for the last
+       entry under outlines trace, as the appended line color (_check_trace). The
+       extraction palette: indices
        0..n-1; its hex codes are quantize.palette_hex and each is the "#rrggbb" of its rgb;
        each lab is srgb_to_lab of its rgb, to LAB_ABS_TOL per component. The outline:
        found_by matches outline_color (auto, none, or config for a list); the family is
@@ -265,6 +293,14 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     drawn: cut only when host_final is set (color_final may be null: a color used only by
     the lines leaves the palette), a reason exactly when not cut; the rebuild then repeats
     which lines cut a pixel.
+    The trace block (_check_trace) is present exactly under outlines trace, with exactly
+    the keys of TRACE_KEYS; its method, rules (the identity's), blur_px, opening_px
+    (flat.sliver.opening_width / mm_per_px), traced_width_px (a finite number above 0; its
+    value is the rebuild's, the traced line's median width) and traced_width_mm, width_mm
+    (settings.outline_width_mm), grow_mm and grow_px (their formula, exactly), line_index
+    and line_hex (a palette entry with the core's hex), core
+    (outline.core), appended (true exactly when that entry is the last and its count is
+    0) and its texts are checked; the rebuild (9) must then give the same block exactly.
 
     What it cannot check: the UNRENDERED_FIELDS are as the record says, and regions.png is
     only hashed, not redrawn. The rebuild proves that the plan follows from the recorded
@@ -281,15 +317,17 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     except (UnicodeDecodeError, ValueError) as e:
         raise ColorsError(f"{path} is not valid JSON: {e}") from None
     if not isinstance(record, dict) or record.get("schema") not in RECORD_SCHEMAS:
-        raise ColorsError(f"{path} is not a {' or '.join(RECORD_SCHEMAS)} record")
+        raise ColorsError(f"{path} is not a {', '.join(RECORD_SCHEMAS[:-1])} or "
+                          f"{RECORD_SCHEMAS[-1]} record")
     if not isinstance(record.get("identity"), dict):
         raise ColorsError(f"{path} has no identity block")
     # With settings that are not a mapping, _identity_values reports the real problem.
     want_schema = record_schema(record["identity"].get("settings"))
     if isinstance(record["identity"].get("settings"), dict) and record["schema"] != want_schema:
         raise ColorsError(f"{path} is a {record['schema']} record, but its settings make it "
-                          f"a {want_schema} one (tdmg.colors/5 exactly under thin_lines "
-                          "widen or gap)")
+                          f"a {want_schema} one (tdmg.colors/6 exactly under outlines trace, "
+                          "tdmg.colors/5 exactly under thin_lines widen or gap, else "
+                          "tdmg.colors/4)")
     try:
         return _verify(colors_dir, record, selection_dir, check_preview,
                        load_rules() if rules is None else rules)
@@ -349,6 +387,9 @@ def _identity_values(ident: dict, family, printer: PrinterProfile
         raise ColorsError(f"identity.methods.lines is {lines_method}, but this version "
                           f"finds and draws lines with {LINES_METHOD}; remake the plan with "
                           "this version")
+    if traces(settings) and finds_lines(settings):
+        raise ColorsError(f"identity.settings: outlines trace cannot be combined with "
+                          f"thin_lines {settings['thin_lines']}")
     if ident["methods"] != supported_methods(settings):
         raise ColorsError("identity.methods are not the methods this version implements "
                           f"({supported_methods(settings)}); remake the plan with this "
@@ -370,7 +411,8 @@ def _identity_values(ident: dict, family, printer: PrinterProfile
             | ({edge_rule} if edge_rule else set())
             | ({THIN_SHARE_RULE} if settings["outline_color"] == "auto" else set())
             | ({KEEP_RATIO_RULE} if family else set())
-            | (set(LINE_RULES) if finds_lines(settings) else set()))
+            | (set(LINE_RULES) if finds_lines(settings) else set())
+            | (set(TRACE_RULES) if traces(settings) else set()))
     if not isinstance(rules, dict) or set(rules) != want:
         raise ColorsError(f"identity.rules must hold exactly {', '.join(sorted(want))}")
     for rule_id, value in rules.items():
@@ -453,6 +495,7 @@ def _verify(colors_dir: Path, record: dict, selection_dir, check_preview: bool,
     palette = record["palette"]
     k = len(palette)
     base_index = _check_palette(palette, record["base_index"], settings["base"])
+    _check_zero_counts(record, settings)
     if k > settings["colors"]:
         raise ColorsError(f"colors.json is inconsistent: ready is true but the palette has "
                           f"{k} colors, more than colors {settings['colors']}")
@@ -495,14 +538,18 @@ def _verify(colors_dir: Path, record: dict, selection_dir, check_preview: bool,
         raise ColorsError("colors.json is inconsistent: smoothing.vanished must list final "
                           "palette entries (index and hex)")
     _check_lines(record, settings, rules, mm_per_px)
+    _check_trace(record, settings, rules, mm_per_px, opening_mm)
     sel = _check_selection(selection_dir, ident, inside)
     _check_rebuild(record, labels8, sel, settings, width_mm, supersample, printer,
                    registry)
     labels = np.where(inside, labels8.astype(np.int32), OUTSIDE).astype(np.int32)
     labels.flags.writeable = False
+    cutout = sel.cutout_rgb.view()
+    cutout.flags.writeable = False
     return VerifiedColors(record=record, labels=labels, palette=palette,
                           settings=dict(settings), base_index=base_index, sigma_px=sigma,
-                          supersample=supersample, width_mm=width_mm, mm_per_px=mm_per_px)
+                          supersample=supersample, width_mm=width_mm, mm_per_px=mm_per_px,
+                          cutout_rgb=cutout)
 
 
 def _finite(v) -> bool:
@@ -619,6 +666,82 @@ def _check_lines(record: dict, settings: dict, rules: dict, mm_per_px: float) ->
             raise _lines_inconsistent(
                 f"{where}: ridge must be sorted distinct [row, col] integer half pixels, "
                 f"rows 0 to {rows - 1} and columns 0 to {cols - 1}")
+
+
+def _trace_inconsistent(what: str) -> ColorsError:
+    return ColorsError(f"colors.json is inconsistent: trace {what}")
+
+
+def _check_zero_counts(record: dict, settings: dict) -> None:
+    """A palette entry with count 0 is only the line color appended under outlines trace:
+    the last entry, with the trace block saying appended. _check_trace checks the rest."""
+    palette = record["palette"]
+    block = record.get("trace")
+    for p in palette:
+        if p["count"] != 0:
+            continue
+        if not (traces(settings) and p["index"] == len(palette) - 1
+                and isinstance(block, dict) and block.get("appended") is True):
+            raise ColorsError(f"colors.json is inconsistent: palette entry {p['index']} has "
+                              "count 0; only the traced line appended under outlines trace "
+                              "(the last entry) may have no pixel")
+
+
+def _check_trace(record: dict, settings: dict, rules: dict, mm_per_px: float,
+                 opening_mm: float) -> None:
+    """The trace block (verify_colors' docstring): present exactly under outlines trace,
+    with its form and its values against the settings, rules, outline and palette. The
+    rebuild then compares it whole, exactly."""
+    trace = traces(settings)
+    if ("trace" in record) != trace:
+        raise ColorsError("colors.json is inconsistent: a trace block must be there exactly "
+                          "under outlines trace")
+    if not trace:
+        return
+    block = record["trace"]
+    if not isinstance(block, dict) or set(block) != set(TRACE_KEYS):
+        raise _trace_inconsistent(f"must hold exactly {', '.join(TRACE_KEYS)}")
+    if block["method"] != TRACE_METHOD:     # methods.trace is checked with the identity
+        raise _trace_inconsistent(f"method must be {TRACE_METHOD}")
+    want_rules = {rid: rules[rid] for rid in TRACE_RULES}
+    if block["rules"] != want_rules or not all(_finite(v) for v in block["rules"].values()):
+        raise _trace_inconsistent(f"rules must give exactly the identity's "
+                                  f"{', '.join(TRACE_RULES)}")
+    if type(block["blur_px"]) is not float or block["blur_px"] != rules[BLUR_RULE]:
+        raise _trace_inconsistent(f"blur_px must be {BLUR_RULE}")
+    if type(block["opening_px"]) is not float or block["opening_px"] != opening_mm / mm_per_px:
+        raise _trace_inconsistent("opening_px must be flat.sliver.opening_width / mm_per_px")
+    outline = record["outline"]
+    # traced_width_px is measured on the traced line (tdmg.color_trace.traced_width_px);
+    # its form is checked here and its value by the rebuild, exactly.
+    w = block["traced_width_px"]
+    if type(w) is not float or not math.isfinite(w) or w <= 0:
+        raise _trace_inconsistent("traced_width_px must be a finite number above 0")
+    if block["traced_width_mm"] != w * mm_per_px:
+        raise _trace_inconsistent("traced_width_mm must be traced_width_px x mm_per_px")
+    width = block["width_mm"]
+    if (not _finite(width) or type(width) is not type(settings["outline_width_mm"])
+            or width != settings["outline_width_mm"]):
+        raise _trace_inconsistent("width_mm must be settings.outline_width_mm")
+    grow_mm = max(0.0, (width - w * mm_per_px) / 2)
+    if type(block["grow_mm"]) is not float or block["grow_mm"] != grow_mm:
+        raise _trace_inconsistent("grow_mm must be max(0, (width_mm - traced_width_mm) / 2)")
+    if type(block["grow_px"]) is not float or block["grow_px"] != grow_mm / mm_per_px:
+        raise _trace_inconsistent("grow_px must be grow_mm / mm_per_px")
+    palette = record["palette"]
+    li = block["line_index"]
+    if not _index(li, len(palette)) or palette[li]["hex"] != outline["core_hex"]:
+        raise _trace_inconsistent("line_index must be the palette entry with the outline "
+                                  "core's color")
+    if block["line_hex"] != outline["core_hex"] or block["core"] != outline["core"]:
+        raise _trace_inconsistent("line_hex and core must be the outline core's")
+    appended = li == len(palette) - 1 and palette[li]["count"] == 0
+    if type(block["appended"]) is not bool or block["appended"] != appended:
+        raise _trace_inconsistent("appended must be true exactly when the line's palette "
+                                  "entry is the last and has count 0")
+    if (block["silhouette"] != TRACE_SILHOUETTE or block["traced_after"] != TRACE_DRAWN_AFTER
+            or block["notes"] != [TRACE_NOTE]):
+        raise _trace_inconsistent("silhouette, traced_after and notes are not this version's")
 
 
 def _check_palette(palette: list, base_index, base) -> int:
@@ -991,6 +1114,13 @@ def _check_rebuild(record: dict, labels8: np.ndarray, sel, settings: dict, width
         where = _first_difference(record["lines"], rebuilt.get("lines"), "lines", exact=True)
         if where is not None:
             raise ColorsError("colors.json's lines differ from the lines rebuilt from its "
+                              f"identity at {where}")
+    # The trace is run from the record (the preview and tdmg flat --colors), so it too must
+    # be the rebuilt block exactly.
+    if "trace" in record:
+        where = _first_difference(record["trace"], rebuilt.get("trace"), "trace", exact=True)
+        if where is not None:
+            raise ColorsError("colors.json's trace differs from the trace rebuilt from its "
                               f"identity at {where}")
 
 

@@ -19,12 +19,20 @@ plan_colors runs, in order:
    owner, never applied (no labels change).
 6. Under `keep` (decided 2026-11-11): paint_band paints the band in the core's color, after
    the merges, so no band is left inside a merged color.
+6b. Under `trace` (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 4): steps 3-7 run
+   as under drop (no band; a merge into a core the drop left with no pixel is refused), and
+   the line is traced later on the fine map (tdmg.color_trace). After step 7, the core's
+   color is the line color: its final index (line_index) is the final palette entry with
+   the core's rgb if there is one, otherwise one past the last (line_appended), an entry
+   that tdmg.colors appends with no pixel in labels.png. The core's fate is then "final"
+   with that index.
 7. clean_regions: the final palette.
 Each step's result carries an explicit old -> new index array (Quantized.remap, and
 OutlineResult.remap for step 3); they are composed to give each extracted color its fate
 and final index. Under keep, the core takes its final index through the band step even when
-the drop left it no pixel. Colors (hex) are only a cross-check: every final palette entry must be
-the final index of at least one extracted color with the same hex.
+the drop left it no pixel; under trace, it takes line_index. Colors (hex) are only a
+cross-check: every final palette entry must be the final index of at least one extracted
+color with the same hex (an appended line entry: the core's hex).
 """
 
 from __future__ import annotations
@@ -76,7 +84,9 @@ class ColorPlan:
     shade_pairs: the flagged pairs (extraction indices), with the two thresholds used,
     shade_rules ((rule id, value), ...). cleaned, log: clean_regions' result, the final
     palette. fate and final_index: one entry per extraction index; final_index is set
-    exactly when the fate is "final".
+    exactly when the fate is "final". line_index, line_appended: under trace, the line
+    color's final index and whether it is one past cleaned's last entry (an entry with no
+    pixel, appended by tdmg.colors); otherwise None and False.
     """
 
     extracted: Quantized
@@ -91,6 +101,8 @@ class ColorPlan:
     log: CleanupLog
     fate: tuple[str, ...]
     final_index: tuple[int | None, ...]
+    line_index: int | None = None
+    line_appended: bool = False
 
 
 def final_color(plan: ColorPlan, i: int) -> int | None:
@@ -153,6 +165,10 @@ def plan_colors(cutout_rgb, mask, settings: Mapping, limits: Limits,
         banded, ci = paint_band(merged, outline.band, outline.core_rgb)
         band_core = banded.remap[ci]
     cleaned, log = clean_regions(banded, limits)
+    line_index = None
+    if settings["outlines"] == "trace":                                    # 6b
+        same = np.flatnonzero((np.asarray(cleaned.rgb) == outline.core_rgb).all(axis=1))
+        line_index = int(same[0]) if same.size else len(cleaned.hex)
 
     def final_of(b):
         return None if b is None else cleaned.remap[b]
@@ -166,7 +182,9 @@ def plan_colors(cutout_rgb, mask, settings: Mapping, limits: Limits,
             fate.append("merged")
             final.append(None)
             continue
-        if i == outline.core and band_core is not None:
+        if i == outline.core and line_index is not None:
+            j = line_index                     # the traced line's color is the core's
+        elif i == outline.core and band_core is not None:
             j = final_of(band_core)            # the band's color is the core's
         elif r is None:
             # A guard: the outline step only ever removes family members.
@@ -188,10 +206,16 @@ def plan_colors(cutout_rgb, mask, settings: Mapping, limits: Limits,
         if not any(f == k and extracted.hex[i] == h for i, f in enumerate(final)):
             raise ColorError(f"final color {k} ({h}) is not the final index of an extracted "
                              "color with the same color")
+    line_appended = line_index is not None and line_index == len(cleaned.hex)
+    if line_appended and ("#" + "".join(f"{int(v):02x}" for v in outline.core_rgb)
+                          != extracted.hex[outline.core]):
+        raise ColorError(f"the appended line color {line_index} is not the core's color "
+                         f"{extracted.hex[outline.core]}")
     return ColorPlan(extracted=extracted, outlined=outlined, outline=outline, merges=merges,
                      merged=merged, banded=banded, shade_pairs=pairs,
                      shade_rules=((SHADE_HUE_RULE, hue), (SHADE_CHROMA_RULE, chroma)),
-                     cleaned=cleaned, log=log, fate=tuple(fate), final_index=tuple(final))
+                     cleaned=cleaned, log=log, fate=tuple(fate), final_index=tuple(final),
+                     line_index=line_index, line_appended=line_appended)
 
 
 def _merge_into_absent_core(outlined: Quantized, outline: OutlineResult, merges

@@ -55,6 +55,7 @@ from tdmg.colors import (
     lines_legend,
     lines_notice,
     make_colors,
+    trace_legend,
 )
 from tdmg.flat import FlatError, make_flat
 from tdmg.job_runner import (
@@ -883,6 +884,8 @@ def _colors_lines(rec: dict) -> list[str]:
         notice = lines_notice(rec["lines"])     # gap with no line found
         if notice is not None:
             lines.append(f"warning: {notice}")
+    if "trace" in rec:                 # outlines trace only
+        lines.append(trace_legend(rec["trace"], rec["mm_per_px"]))
     lines.append(f"colors_id {rec['colors_id']}")
     return lines
 

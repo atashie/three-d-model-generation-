@@ -68,8 +68,16 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
      final colors plus the line color, in Lab. The pixels that take the line color are
      the drawn line, placed between source pixels.
    - The line is grown by a disc of radius e = max(0, (W - w x mm_per_px) / 2), in fine
-     pixels, and clipped to the silhouette. Every line grows by the same amount, so
-     joins and ends stay smooth (no ridges are used).
+     pixels, and clipped to the silhouette.
+     Every line grows by the same amount, so joins and ends stay smooth (no ridges are
+     used).
+     - Changed while building (2026-12-01, plan Tasks 4-5): w is the **median** width of
+       the traced line itself (2 x the distance to its edge at its ridge, on the fine
+       map, before growth), not the family's `stroke_width_px` of item 2. The family
+       counts the blurred fringe tones and takes the 90th percentile: on the test
+       cartoon it read 4.0 px against a traced line of 2.0 px, so e was too small and
+       cleanup removed the whole line. The approved prototype used the median of the
+       drawn line too. Line parts thinner than the opening less 2e are still removed.
    - The grown line is painted over the fine map.
 4. **Fine-map cleanup:** after painting, each color's regions on the fine map get the
    same opening as cleanup (`flat.sliver.opening_width`, in fine pixels), and removed

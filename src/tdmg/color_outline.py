@@ -7,7 +7,9 @@ with no I/O.
   color; only the core's wide areas several strokes wide, such as a pupil, keep the
   darkest member's color: wide_core_components) and, under `keep`, returns the band that
   redraws the drawing's own lines at one width (stroke_band, without the stroke specks),
-  which tdmg.color_plan paints after the merges (paint_band).
+  which tdmg.color_plan paints after the merges (paint_band). Under `trace` it drops as
+  under drop and draws no band: the line is traced later on the fine map
+  (tdmg.color_trace; docs/plans/2026-12-01-traced-outline-and-hole.md, Task 4).
 - shade_pairs: flags likely shade pairs (no labels change; reported, never applied).
 """
 
@@ -51,6 +53,16 @@ OUTLINE_RULE_UNITS = {THIN_SHARE_RULE: "fraction", KEEP_WIDTH_RULE: "mm",
                       SHADE_CHROMA_RULE: "cielab_chroma"}
 KEEP_NO_EFFECT_NOTE = ("outlines: keep has no effect: no outline color (outline_color is "
                        "none, or auto found none)")
+# outlines: trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 4): the outline
+# step runs as under drop; the line is traced later, on the fine map (tdmg.color_trace).
+TRACE_NEEDS_FAMILY = ("outlines: trace needs an outline color: outline_color is none, or "
+                      "auto found none; set outline_color to the line's extraction index")
+TRACE_NO_STROKE = ("outlines: trace: the outline family has no thin pixel, so there is no "
+                   "line to trace")
+# No width here: the width the trace uses is the traced line's own (the trace block's
+# traced_width_px), not the family's stroke_width_px (Tasks 4-5 review, finding 1).
+TRACE_NOTE_FMT = ("outlines: trace: the line in the core {core} is traced from the image on "
+                  "the fine map; see colors.json's trace block")
 
 # The 8 neighbour offsets (dy, dx) of the ridge test.
 _EIGHT = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
@@ -129,16 +141,29 @@ def stroke_ridge(strokes: np.ndarray) -> np.ndarray:
     ridge = np.zeros(strokes.shape, bool)
     if not strokes.any():
         return ridge
+    ty, tx, _, ok = _ridge_d2(strokes)
+    ridge[ty[ok], tx[ok]] = True
+    return ridge
+
+
+def _ridge_d2(strokes: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """stroke_ridge's one distance transform: for the stroke pixels (ty, tx) of strokes
+    (bool, with at least one True), in row-major order, their d2 (int64, the exact squared
+    distance to the nearest non-stroke pixel, the one-pixel frame beyond the image counting
+    as not a stroke) and ok, whether each is on the ridge. stroke_width_px takes the widths
+    from the same d2, so it needs one EDT, not two. The grid of d2 is int32 when every
+    possible squared distance fits (always below (H + 1)^2 + (W + 1)^2), to halve its
+    memory; the values and so the ridge are the same."""
     h, w = strokes.shape
     ty, tx = np.nonzero(strokes)
-    d2 = np.full((h + 2, w + 2), -1, np.int64)        # -1: not a stroke pixel
-    d2[ty + 1, tx + 1] = d2_nearest(~np.pad(strokes, 1, constant_values=False), ty + 1, tx + 1)
-    here = d2[ty + 1, tx + 1]
+    here = d2_nearest(~np.pad(strokes, 1, constant_values=False), ty + 1, tx + 1)
+    small = (h + 1) ** 2 + (w + 1) ** 2 <= np.iinfo(np.int32).max
+    d2 = np.full((h + 2, w + 2), -1, np.int32 if small else np.int64)  # -1: not a stroke
+    d2[ty + 1, tx + 1] = here
     ok = np.ones(len(ty), bool)
     for dy, dx in _EIGHT:
         ok &= here >= d2[ty + 1 + dy, tx + 1 + dx]
-    ridge[ty[ok], tx[ok]] = True
-    return ridge
+    return ty, tx, here, ok
 
 
 # The percentile of the ridge widths taken as the family's stroke width (stroke_width_px).
@@ -155,23 +180,27 @@ def _d2_to_outside(region: np.ndarray, ty: np.ndarray, tx: np.ndarray) -> np.nda
                       ty + 1, tx + 1)
 
 
-def stroke_width_px(strokes: np.ndarray) -> float | None:
+def stroke_width_px(strokes: np.ndarray, percentile: float = STROKE_WIDTH_PERCENTILE
+                    ) -> float | None:
     """The width of the drawn strokes in pixels, or None when there is no stroke pixel.
 
     strokes: bool (H, W), the outline family's thin pixels (S). For each pixel p of
     stroke_ridge(strokes): 2 x d(p), where d(p) is the Euclidean distance between pixel
     centres from p to the nearest pixel that is not a stroke pixel (the frame beyond the
     image counts as not a stroke). The result is numpy's percentile (its default, linear
-    interpolation) STROKE_WIDTH_PERCENTILE of those values, the measure of the 7e-a
-    record. A straight stroke n px wide reads n (n even: its two middle pixels are n/2
-    from the nearest non-stroke centre) or n + 1 (n odd).
+    interpolation) `percentile` of those values: by default STROKE_WIDTH_PERCENTILE, the
+    measure of the 7e-a record; tdmg.color_trace passes its own (the median of the traced
+    line, TRACED_WIDTH_PERCENTILE). A straight stroke n px wide reads n (n even: its two
+    middle pixels are n/2 from the nearest non-stroke centre) or n + 1 (n odd). The
+    distances are those stroke_ridge computes (_ridge_d2), so there is one distance
+    transform per call.
     """
     strokes = np.asarray(strokes, bool)
-    ry, rx = np.nonzero(stroke_ridge(strokes))
-    if not len(ry):
+    if not strokes.any():
         return None
-    widths = 2.0 * np.sqrt(_d2_to_outside(strokes, ry, rx).astype(np.float64))
-    return float(np.percentile(widths, STROKE_WIDTH_PERCENTILE))
+    _, _, d2, ok = _ridge_d2(strokes)        # one EDT: the ridge's own distances
+    widths = 2.0 * np.sqrt(d2[ok].astype(np.float64))
+    return float(np.percentile(widths, percentile))
 
 
 def inscribed_width_px(component: np.ndarray) -> float:
@@ -492,7 +521,7 @@ def handle_outlines(q: Quantized, *, outline_color, outlines: str, limits: Limit
     """The outline step between quantize and the merges (plan Tasks 7c and 7e-b).
 
     q: the extracted colors (quantize's result). outline_color: "auto", "none" or a list of
-    extraction indices; outlines: "drop" or "keep"; limits: printable_limits_px at the
+    extraction indices; outlines: "drop", "keep" or "trace"; limits: printable_limits_px at the
     plan's scale; rules: the registry (the thin share is read under auto, the wide-area
     ratio with a family). width_mm: the band width under keep (the outline_width_mm
     setting); None takes the rule color.outline.keep_width. Returns the colors after the
@@ -528,13 +557,17 @@ def handle_outlines(q: Quantized, *, outline_color, outlines: str, limits: Limit
        limits.min_area_px); their pixels were replaced in step 4 like the other thin
        pixels and are simply not redrawn. W must exceed the cleanup's opening width
        (flat.sliver.opening_width, check_outline_width), or cleanup would remove the band.
+    6. Trace: step 4 runs unchanged and there is no band (width_mm is not read here); a
+       note says the line is traced on the fine map (tdmg.color_trace). Refused with an
+       empty family (TRACE_NEEDS_FAMILY) or a family with no thin pixel (TRACE_NO_STROKE):
+       there is no line to trace.
     The palette colors are not changed; the result is built by from_labels from the new
     labels and q.rgb, so family members left with no pixel are removed (remap None).
     """
     if not isinstance(q, Quantized):
         raise ColorError(f"q must be a Quantized, got {type(q).__name__}")
-    if outlines not in ("drop", "keep"):
-        raise ColorError(f"outlines must be drop or keep, got {outlines!r}")
+    if outlines not in ("drop", "keep", "trace"):
+        raise ColorError(f"outlines must be drop, keep or trace, got {outlines!r}")
     if not isinstance(limits, Limits):
         raise ColorError(f"limits must be a Limits, got {type(limits).__name__}")
     k = len(q.hex)
@@ -544,6 +577,8 @@ def handle_outlines(q: Quantized, *, outline_color, outlines: str, limits: Limit
     thin, kept = _opened(q, limits)
     family, found_by, thresholds = _select_family(q, outline_color, thin, rules)   # 1
     if not family:                                                                  # 2
+        if outlines == "trace":
+            raise ColorError(TRACE_NEEDS_FAMILY)
         notes = (KEEP_NO_EFFECT_NOTE,) if outlines == "keep" else ()
         return q, OutlineResult(family=(), core=None, thinness=thin, found_by=found_by,
                                 method=OUTLINE_METHOD, remap=tuple(range(k)),
@@ -572,6 +607,10 @@ def handle_outlines(q: Quantized, *, outline_color, outlines: str, limits: Limit
     if outlines == "keep":                                                          # 5
         band, specks, note = _keep_band(q, dropped.strokes, core, limits, width_mm, width_px)
         notes.append(note)
+    if outlines == "trace":                                                         # 6
+        if dropped.stroke_px is None:
+            raise ColorError(TRACE_NO_STROKE)
+        notes.append(TRACE_NOTE_FMT.format(core=q.hex[core]))
     out = from_labels(dropped.labels, q.rgb, iterations=q.iterations,
                       converged=q.converged, n_requested=q.n_requested,
                       n_distinct_colors=q.n_distinct_colors, dropped=q.dropped)
