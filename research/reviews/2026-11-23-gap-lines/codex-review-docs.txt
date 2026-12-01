@@ -1,0 +1,12 @@
+Found **one Medium and two Low defects; no High defects**.
+
+- **Medium — `.claude/skills/make-print/SKILL.md:292`: overstates `F3.gap_open`.** “Makes sure the slicer leaves the groove empty” promises more than the code checks. `color_gcode.py:1295` checks centre-line samples with an allowance. The existing test at `tests/test_color_gcode.py:1084` explicitly passes plastic intruding 0.1 mm from each side of a 1 mm groove; I ran it successfully.  
+  **Suggested wording:** “`F3.gap_open` checks that the groove’s centre stays open in the checked OrcaSlicer G-code, within the gate’s allowance. Some plastic may extend into the groove.”
+
+- **Low — `.claude/skills/make-print/SKILL.md:289`: missing rule attribution for groove depth.** The newly stated 0.6 mm depth has no rule ID anywhere in this skill. The build reads `color.skin.depth_mm`; this violates the requested rule-2 traceability.  
+  **Suggested wording:** “as deep as the colored top (`color.skin.depth_mm`, currently 0.6 mm).”
+
+- **Low — `docs/design/evidence-inventory.md:644`: generated inventory is stale.** It lists a `docs/STATUS.md:278` citation to the thin-walls record that the current file no longer contains; several other STATUS line references also differ. `evidence_inventory.py --check` fails. **STATUS changed during this review**, so this finding concerns the current working tree.  
+  **Suggested correction:** regenerate the inventory after the STATUS edits settle.
+
+Read-only verification: **213 documentation/rule tests passed**, the targeted groove-allowance test passed, `gen_docs.py --check` passed, and `git diff --check 46b958a` passed. Tests used disabled bytecode, pytest cache, repository fixtures and file-based capture. No files modified.

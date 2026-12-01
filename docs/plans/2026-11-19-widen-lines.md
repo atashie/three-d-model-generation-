@@ -345,6 +345,17 @@ The controller (not a subagent) then runs `roadie-thanksgiving`:
 - report to the owner, who confirms the colors and gives the thickness;
 - build and slice, and report the verdict.
 
+**Done (2026-12-01), for both modes** (the gap plan's Task 6 is this one). The docs:
+`docs/guide/pipeline-and-gate.md` (the colors section: `thin_lines` step 6, the settings
+and the unused-width notice, the `tdmg.colors/5` record and its `lines` block, the bodies
+and `colored.json`'s `lines` block; the jobs paragraph now lists all six config-file
+keys), `docs/print-types/attributes/color-multi.md`, `.claude/skills/make-print/SKILL.md`
+(step 6 offers remove, widen and gap) and both designs marked built; `gen_docs.py` and
+`evidence_inventory.py` rerun. The real-job part was done earlier, as the owner's
+2026-11-22 print of `roadie-thanksgiving` with `thin_lines: widen` at 0.41 mm
+(`research/verification/2026-11-22-thin-line-print/README.md`). `docs/STATUS.md` is
+updated by the controller.
+
 ### Task 7: Codex review
 
 Run as in `research/reviews/2026-11-16-restructure/README.md`:

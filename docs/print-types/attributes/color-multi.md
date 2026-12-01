@@ -27,12 +27,18 @@ clearance strip). Part 2, prints of owner plans, has begun.
 - `tdmg strip OUT` makes two calibration prints for two of this page's rules (step 5,
   part 1; [the test strip plan](../../plans/2026-11-14-test-strip.md)). The first AMS and
   glue prints of an owner plan are part 2.
+- `thin_lines` (built 2026-11-19 to 2026-11-30): thin lines drawn inside one color are
+  removed (the default), widened, or cut as grooves (`gap`). See Pipeline specifics,
+  step 6.
 
 On the owner's four plans, face up is PRINTABLE, with warnings. One owner plan has been
 printed on the AMS, from Bambu Studio's own slice: Roadie, outline dropped, smeared face
 up and good face down by the owner's eye (2026-11-15/16,
 `research/verification/2026-11-15-first-ams-print/README.md`; nothing measured). Oddie
-has not been printed.
+has not been printed. A second plan, `roadie-thanksgiving` with `thin_lines: widen` at
+0.41 mm, was printed face up from Bambu Studio on 2026-11-22: the thin red lines did not
+print, and a dark groove was left in their place, which the owner liked as a border
+(`research/verification/2026-11-22-thin-line-print/README.md`).
 
 ## When to use / when not to
 
@@ -60,12 +66,41 @@ geometry. The steps, all deterministic:
    does for the outline.
 5. **Smoothing:** all region borders are smoothed together, so neighbours cannot gap or
    overlap (`edges: smooth | furry | exact`).
+6. **Thin drawn lines** (`thin_lines: remove | widen | gap`, a config-file key; in a job,
+   `colors.thin_lines`). This is for a thin line drawn inside one other color, such as
+   the red lines on `roadie-thanksgiving`'s brown turkey, which is narrower than
+   cleanup's floor (`flat.sliver.opening_width`, 0.4 mm).
+   - `remove` (the default): cleanup removes the line (step 4), and the color around it
+     fills its place.
+   - `widen`: the line is drawn in its own color at `line_width_mm` (default
+     `color.lines.width`, 0.41 mm, which must be above the 0.4 mm floor). **A colored
+     line this thin is not expected to print:** on the owner's print at 0.41 mm it came
+     out as an open, dark groove, not a red line
+     (`research/verification/2026-11-22-thin-line-print/README.md`).
+   - `gap`: the line is cut out of the colored skin as an empty groove `gap_width_mm`
+     wide (default `color.lines.gap_width`, 0.41 mm; any width above 0), skin-deep, with
+     the base below. Nothing is printed in the groove, so the groove is the border line.
+     **This is the way to get a border line**: it is what the print showed, and the owner
+     liked it as a border.
+
+   Both modes find the lines on the extracted colors (before steps 2 to 4), with the six
+   `color.lines.*` detection rules, at the mode's width, so the width also sets which
+   lines are found. They draw or cut them after cleanup and smoothing, on the smoothed
+   fine map, so cleanup does not erase them. Each mode records only its own width key; a
+   width key set for another mode is accepted, left out of the record, and named in a
+   `note:` line ("... is set but unused ..."). The preview draws widened lines in their
+   color and grooves in magenta (a display color only), each with a legend row; under
+   `gap`, a color used only by the lines leaves the palette.
 
 Outputs: `labels.png` (the region map), `regions.png` (the preview) and `colors.json`
 (the record, with `colors_id`). When more colors remain than `colors` (default 4, the
 AMS lite's slots), the plan is written as not ready, and the command exits 1. A plan that
 is not ready cannot be built. The settings come from flags, then a YAML config file, then
-the rules; see the [pipeline guide](../../guide/pipeline-and-gate.md).
+the rules; see the [pipeline guide](../../guide/pipeline-and-gate.md). A `widen` or
+`gap` plan's record is `tdmg.colors/5`, with a `lines` block: each line found, its color
+and host, its ridge (centre line), and `drawn` (widen) or `cut` (gap, with `mode:
+"gap"`), with the reason when not. A `remove` plan's record stays `tdmg.colors/4`, byte
+for byte as before the setting existed.
 
 **Step 2, the bodies:** `tdmg flat SELECTION_DIR --colors COLORS_DIR --thickness-mm T
 --out DIR` (design: [the step 2 plan](../../plans/2026-11-12-color-geometry.md)). It first
@@ -91,6 +126,14 @@ The silhouette is R1's, made by the same code and clipped to the image box.
   pixels are the band. Such a plan gets the AMS version only. For a glue print, make the
   plan with `outlines: drop` (owner decision, 2026-11-12: a kept outline "would be
   unrealistic to glue on").
+- **Thin drawn lines:** the plan's lines are drawn (`widen`) or cut (`gap`) on the
+  model's own fine map after smoothing, at the plan's width on the model's scale. A
+  widened line is part of its color's body. A groove gets the base body up to
+  T − `color.skin.depth_mm` and nothing above, so it is open to the top. A model with a
+  drawn line or a groove gets the AMS version only; for a glue print, use `thin_lines:
+  remove`. `colored.json`'s `lines` block gives each line's or groove's centre line in
+  model mm (`centre_lines`), which `tdmg slice` measures (step 4), and `top.png` shows
+  grooves in magenta.
 
 All 2-D geometry is snapped to a storage grid, a power of two in mm chosen so that every
 grid point is a float32 number; writing the STL therefore moves no x or y coordinate. Each
@@ -262,10 +305,18 @@ skin strip on 2026-11-15 and skipped the clearance strip. Record:
   pocket.
 - `color.glue.min_piece_side_mm` (2 mm): the smallest glue piece, as the side of a
   square.
+- `color.lines.width` (0.41 mm): the default `line_width_mm` under `thin_lines: widen`.
+- `color.lines.gap_width` (0.41 mm): the default `gap_width_mm` under `thin_lines: gap`.
+- `color.lines.host_share`, `color.lines.min_elongation`, `color.lines.loop_path_factor`,
+  `color.lines.run_tolerance`, `color.lines.close_reach` and `color.lines.ridge_smooth`:
+  how a thin line inside one color is found, joined and smoothed, under `widen` and
+  `gap`.
 
-All of these are untested hypotheses. The color rules rest on two images. The three
-step 2 rules are starting values the owner approved; the minimum piece side has no
-source.
+All of these are untested hypotheses, except where noted. The color rules rest on two
+images, and the line rules on one (`roadie-thanksgiving`). The three step 2 rules are
+starting values the owner approved; the minimum piece side has no source. The skin depth
+is calibrated (see "Calibration needed"). `color.lines.gap_width` is empirical,
+calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as grooves.
 
 ## Failure modes
 
@@ -287,7 +338,10 @@ source.
 | Pieces tried in the wrong pockets | The pieces look alike; a row turned half a turn still runs left to right | None (how Bambu Studio places `pieces.stl` is not checked) | The form: do not move, turn or arrange the pieces; mark piece 1 with a pen before taking them off the plate (owner decision, 2026-11-14: "Pen mark is enough") |
 | A depth patch is not the depth in the form | Bambu Studio printed at another layer height | None; the form records the settings used | The form gives the checked settings (`print_settings` in `strip.json`); print with them |
 | Thin outline lines missing in the print | A kept outline line is narrower than the slicer prints; the slicer skips it | That color's `F3.edge_coverage` in `tdmg slice` (a warning, not blocking) | Accept it (the outer band prints), make the plan with a wider `outline_width_mm`, or use `outlines: drop` |
-| Drawn lines (`thin_lines: widen`) missing in the print | The line is too narrow for the slicer, which leaves it out (`roadie-thanksgiving`, 0.41 mm red lines, printed 2026-11-22) | `F3.line_coverage` in `tdmg slice` (required): it FAILs naming the worst unprinted point | None needed: the face is NOT CERTIFIED; make the plan with a wider `line_width_mm` and slice again |
+| Drawn lines (`thin_lines: widen`) missing in the print | The line is too narrow for the slicer, which leaves it out (`roadie-thanksgiving`, 0.41 mm red lines, printed 2026-11-22: a dark groove was left instead) | `F3.line_coverage` in `tdmg slice` (required): it FAILs naming the worst unprinted point (at 0.41 mm on that job, both faces) | None needed: the face is NOT CERTIFIED. For a border line, use `thin_lines: gap`; for a colored line, try a wider `line_width_mm` and slice again (0.6 mm passed the check face up only, in software) |
+| No line found, or not the lines wanted (`widen` or `gap`) | The lines are searched for at the mode's width, so a width far from the drawn lines' finds none | The legend row in `regions.png` and the command's output; a gap plan with none found prints a `warning:` | Set the width near the drawn lines' width, or accept it |
+| A groove filled with plastic (`thin_lines: gap`) | The slicer prints a bead across the groove | `F3.gap_open` in `tdmg slice` (required): it FAILs naming the worst sample | None needed: the face is NOT CERTIFIED; try a wider `gap_width_mm` (it also changes which lines are found) |
+| A groove's edge not reached by the plastic beside it (`thin_lines: gap`, face down) | The plastic stops short of the model's edge beside the groove; on `roadie-thanksgiving`, at the groove's acute inner corners (`docs/STATUS.md`) | The whole model's `F3.edge_coverage` (required): on `roadie-thanksgiving`, 0.399 mm against 0.2 mm, worst on layer 2, 3 layers over (software, not printed; `research/verification/2026-11-22-thin-line-print/README.md`) | The face is NOT CERTIFIED; the owner may accept that, or reshape the line |
 | A color on the wrong body, or the print turned | The slicer input or the tool order is wrong | `F6.tool_placement` and `F6.filaments_used` (required) | None needed: the face is NOT CERTIFIED |
 | More color changes than needed | OrcaSlicer orders each layer without looking ahead (face down) | `F6.color_changes` records the true minimum beside the count | Accept it (one change more; face down is preferred by default since 2026-11-16), or print face up (`--face up`) |
 | A connectivity warning on every plan | Two colors' beads meet edge to edge; the bead model leaves a hairline between them | `F3.printed_connectivity` (a warning) | None needed; the outer edge is still checked |
@@ -362,6 +416,11 @@ source.
   interior lines (step 4).
 - Whether OrcaSlicer's flush amounts give clean colors. They are the slicer's, measured
   and not tuned.
+- Thin drawn lines. `color.lines.gap_width` (0.41 mm) is calibrated by one print only:
+  `widen` strips, face up, sliced in Bambu Studio, which came out as grooves. Still open:
+  whether a groove cut by `thin_lines: gap` prints the same; narrower and wider widths;
+  face down; how deep the printed groove is; and whether any `line_width_mm` prints as a
+  colored line.
 
 The skin depth is calibrated for one filament pair; each of the others needs a test
 print, and none is done. `tdmg strip` can still make the clearance strip.
@@ -393,6 +452,14 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
   islands, the repeat run):
   [the test strip record](../../../research/verification/2026-11-14-test-strips/README.md).
 - The AMS lite's 4 slots: `profiles/printers/bambu-a1.yaml`.
+- Thin drawn lines: the designs
+  [widen](../../plans/2026-11-19-widen-lines-design.md) and
+  [gap](../../plans/2026-11-22-gap-lines-design.md); the prototypes and the line-width
+  slicing sweep:
+  [the widen lines record](../../../research/verification/2026-11-19-widen-lines/README.md);
+  the owner's print of `roadie-thanksgiving` at 0.41 mm, and the software runs of
+  `F3.line_coverage` and `F3.gap_open` on that job:
+  [the thin-line print record](../../../research/verification/2026-11-22-thin-line-print/README.md).
 
 ## Open gaps
 
@@ -415,6 +482,9 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
   colors).
 - The glue route is not printable on either owner plan that has one (F3 FAILs on the
   glue base and on some small plates).
+- `thin_lines: gap` has not been printed. On `roadie-thanksgiving` (software only) both
+  faces are NOT CERTIFIED: face up by the OrcaSlicer layer-10 fault, face down by the
+  whole model's `F3.edge_coverage` beside a groove.
 - The OrcaSlicer CLI slices `model.3mf` on one filament, so `tdmg slice` gives OrcaSlicer
   its own input, `orca-input.3mf`; per-color filaments for printing are assigned in the
   slicer GUI (Bambu Studio was checked by the owner).

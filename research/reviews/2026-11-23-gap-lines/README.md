@@ -44,3 +44,16 @@ region), and binding the block to the widen identity would change widen identiti
 bytes. Existing mitigation: `tdmg job run` hashes `colored.json` into its stage state, so
 a hand-edited record makes the stage stale; `tdmg library verify` and `tdmg finish`
 rebuild and compare the whole record, lines block included.
+
+## Task 6 docs review, 2026-12-01
+
+Prompt `prompt-docs.md`, response `codex-review-docs.txt`: the uncommitted docs for widen
+plan Task 6 (remove, widen and gap) against HEAD 46b958a. Checked by reading the cited
+code and test; then `ruff`, the docs, rules, skill and evidence-inventory tests,
+`gen_docs.py --check` and `evidence_inventory.py --check`.
+
+| # | Severity | Finding | Handling |
+|---|---|---|---|
+| D.1 | Medium | The skill said `F3.gap_open` "makes sure the slicer leaves the groove empty"; it samples the centre line with an allowance (`test_color_gcode.py` passes plastic 0.1 mm into each side of a 1 mm groove) | Fixed: the skill now says the check keeps the groove's centre open in tdmg's OrcaSlicer check slice, within the gate's allowance, and some plastic may reach the groove's edges |
+| D.2 | Low | The skill's groove depth (0.6 mm) had no rule id | Fixed: `color.skin.depth_mm`, currently 0.6 mm |
+| D.3 | Low | `docs/design/evidence-inventory.md` was stale after the STATUS edit | Fixed: regenerated after STATUS settled; `--check` passes |

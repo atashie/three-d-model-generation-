@@ -272,9 +272,41 @@ uv run tdmg job set NAME colors.width_mm=60
    pixels and multiply it by `mm_per_px` from `colors/colors.json`. The choices:
    - accept the loss;
    - make the print wider;
-   - `colors.thin_lines: widen`, **planned, not built yet**
-     (`docs/plans/2026-11-19-widen-lines-design.md`). It draws lines inside one color at
-     0.41 mm, after cleanup and smoothing.
+   - for thin lines drawn inside one color, choose `colors.thin_lines` (see below).
+
+   **Thin lines inside one color** (`colors.thin_lines`). Offer the three modes in plain
+   words, and let the owner choose:
+   - `remove` (the default): the line is cleaned away, and the color around it fills
+     its place.
+   - `widen`: the line is printed in its own color, `colors.line_width_mm` wide (default
+     0.41 mm, from the rule `color.lines.width`). Tell the owner plainly: **a colored line
+     this thin is not expected to print.** On the owner's own print of
+     `roadie-thanksgiving` at 0.41 mm, the red lines did not print; a dark gap was left
+     instead. On that job the check `F3.line_coverage` failed at 0.41 mm on both faces,
+     so the verdict was NOT CERTIFIED.
+   - `gap`: the line is cut into the top as a narrow, empty groove, `colors.gap_width_mm`
+     wide (default 0.41 mm, from the rule `color.lines.gap_width`), as deep as the
+     colored top (`color.skin.depth_mm`, currently 0.6 mm), with the base color below. Nothing is printed in the groove,
+     and the groove itself is the border line. **This is the way to get a border line.**
+     It is what the owner's print showed, and the owner liked it as a border. The check
+     `F3.gap_open` checks that the groove's centre stays open in tdmg's OrcaSlicer
+     check slice, within the gate's allowance; some plastic may still reach into the
+     groove's edges.
+
+   Set the owner's choice and run again, then show the new `regions.png` (grooves show in
+   magenta there; magenta is only a display color, not a filament):
+
+   ```bash
+   uv run tdmg job set NAME colors.thin_lines=gap
+   uv run tdmg job run NAME --slicer-dir artifacts/tools/orcaslicer-2.5.0 --prusaslicer-dir artifacts/tools/prusaslicer-2.9.7
+   ```
+
+   Change a width only if the owner asks: set `colors.gap_width_mm` (under `gap`) or
+   `colors.line_width_mm` (under `widen`, where it must be above 0.4 mm) to the owner's
+   number in mm. The width also sets which lines are found, so check the legend row in
+   `regions.png` for how many lines were drawn or cut. A width key that the chosen mode
+   does not use is ignored, and the run prints a `note:` line saying so. With a drawn
+   line or a groove in the model there is no glue version.
 
    Do not offer `outlines: keep` to save such lines in a JPEG or a generated image. The
    blur leaves the line's color along every color border, so the band covers the whole
@@ -451,8 +483,8 @@ OK to commit.
   Fix inputs (a point, a size, a mask) with `tdmg job set`.
 - **The verdict is NOT CERTIFIED:** name each failed or unknown check and what it means
   for the print. Offer the options that stay inside the pipeline:
-  - change a choice the owner controls (size, thickness, face, outlines, merges, edges)
-    and run again;
+  - change a choice the owner controls (size, thickness, face, outlines, merges, edges,
+    thin lines) and run again;
   - make a variant as a new job;
   - stop here.
 

@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-11-30 (Task 5b pushed; `thin_lines: gap` Tasks 1–4 committed and pushed, Tasks 3–4 and `Bridge` G-code feature support built and reviewed; `roadie-mural` paused).
+**Last updated:** 2026-12-01 (`thin_lines: gap` built, reviewed and pushed (46b958a); Task 6 docs for remove, widen and gap; `roadie-mural` paused).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -234,7 +234,7 @@ has been measured with calipers, and strength is not judged.
    - Small bug: `job set select.remove_at=null` is refused for list keys. Use `[]` to
      clear them before setting `select.mask`.
 
-10. **Thin drawn lines: `widen` printed, Task 5b built; `gap` mode next, then Task 6.**
+10. **Thin drawn lines: `widen` printed, Task 5b built; `gap` built; Task 6 docs done.**
     Plan `docs/plans/2026-11-19-widen-lines.md`; design
     `docs/plans/2026-11-19-widen-lines-design.md`; evidence
     `research/verification/2026-11-19-widen-lines/` (prototypes, slicing sweep) and
@@ -254,45 +254,36 @@ has been measured with calipers, and strength is not judged.
       mm, first layer). Claude spec and quality reviews, Codex rounds 4 and 5
       (`research/reviews/2026-11-19-widen-lines/README.md`, rows 4.1 and 5.1; round 4
       also passed the round 3 nested-hole fix).
-    - **`thin_lines: gap`, in progress** (owner, 2026-11-22/23: "Add gap, keep widen
+    - **`thin_lines: gap`, built** (owner, 2026-11-22/23: "Add gap, keep widen
       (Recommended)", "Set width, default 0.41 (Recommended)", design "yes, proceed"):
       design `docs/plans/2026-11-22-gap-lines-design.md`, plan
-      `docs/plans/2026-11-23-gap-lines.md`.
-      - Tasks 1–2 (rule `color.lines.gap_width`, settings, plan record, preview in
-        magenta, verify) committed locally as 8bc2e0c, NOT pushed (push after the step's
-        Codex review), after Claude spec and quality reviews.
-      - Tasks 3–4 built, uncommitted, not yet reviewed: groove label `GAP = 255`, groove
-        cells get the base to T−d only; `F4.color_partition` subtracts the grooves;
-        `F3.gap_open` (built because `F3.edge_overprint` misses a filled groove under
-        0.4 mm wide); `measure_gap_open.py` and a README addendum (2026-11-24).
-      - Built 2026-11-30: OrcaSlicer v2.5.0's `Bridge` (erBridgeInfill) is a normal
-        rectangle bead under our profile (`thick_bridges` false; measured E 0.980 × the
-        rectangle bead; README addendum), so `Bridge` is in `MODEL_FEATURES` only, not
-        `BRIDGE_FEATURES` (round bead); a thick_bridges profile fails the E check
-        (UNKNOWN).
-      - Turkey with gap (scratch, measured): both faces `F3.gap_open` PASS (grooves
-        stay open, nearest plastic 0.188 mm from a centre line). Face up NOT CERTIFIED
-        (the OrcaSlicer layer-10 fault). Face down NOT CERTIFIED by `F3.edge_coverage`
-        only: 0.399 mm vs 0.2 on layers 1–3, at the two acute inner corners of the
-        hook-shaped groove, where the brown outer wall rounds off before the tip (the
-        known sharp-corner limit, `research/verification/2026-11-10-thin-walls/`); a
-        real shortfall, not a misapplied check. Options for the owner after the commit:
-        accept NOT CERTIFIED, or reshape that line.
-      - Reviewed 2026-11-30: Claude spec and quality reviews (fixed), Codex three
-        rounds (`research/reviews/2026-11-23-gap-lines/README.md`): `tdmg slice` now
-        refuses a gap record whose grooves do not match the bodies' open skin. Known
-        limits, recorded there: a groove inside another's reach can be dropped from a
-        hand-edited `colored.json`, and deleting a widen `lines` block drops
-        `F3.line_coverage`; both are caught by job-run stage hashes and the
-        finish/verify rebuild. Owner question: bind the widen lines block to the widen
-        identity (changes widen identities)? Suggested: leave as is.
-      - Then: show the owner the gap previews (scratch `gap-run-bridge/colors/regions.png`
-        and `colored_flat/top.png`) and the verdicts.
-    - **Then Task 6:** docs for widen and gap (pipeline-and-gate colors section,
-      color-multi page, skill step 6, designs marked built), STATUS, gen_docs.
-    - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it; it
-      can be rerun with `thin_lines: gap` once that is built.
-    - CI: green at ceed878, 79dcd14 and 4415fdb (checked 2026-11-23); 13a204c was running.
+      `docs/plans/2026-11-23-gap-lines.md`; commits 8bc2e0c (Tasks 1-2) and 46b958a
+      (Tasks 3-5), pushed, CI green at 46b958a (checked 2026-12-01). Not printed yet.
+      - Each thin line inside one color is cut as an empty groove `gap_width_mm` wide
+        (rule `color.lines.gap_width`, 0.41) and skin-deep, the base as its floor;
+        required check `F3.gap_open`; `tdmg slice` refuses a record whose grooves do not
+        match the bodies' open skin. OrcaSlicer's `Bridge` feature is read as a
+        rectangle bead (`thick_bridges` off under our profile).
+      - Turkey with gap (scratch, measured; README addendum): both faces `F3.gap_open`
+        PASS. Face up NOT CERTIFIED (the OrcaSlicer layer-10 fault). Face down NOT
+        CERTIFIED by `F3.edge_coverage` only: 0.399 mm vs 0.2 at the two acute inner
+        corners of the hook-shaped groove (the known sharp-corner limit). Owner
+        options: rerun the job with `thin_lines: gap` and print accepting NOT CERTIFIED,
+        or reshape that line.
+      - Known limits (`research/reviews/2026-11-23-gap-lines/README.md`): a groove inside
+        another's reach can be dropped from a hand-edited `colored.json`; deleting a
+        widen `lines` block drops `F3.line_coverage`. Both are caught by job-run stage
+        hashes and the finish/verify rebuild. Owner question: bind the widen lines
+        block to the widen identity (changes widen identities)? Suggested: leave as is.
+    - **Task 6 (docs for remove, widen and gap):** guide colors section, color-multi page,
+      skill step 6, designs marked built, evidence inventory regenerated (2026-12-01,
+      Codex-reviewed, see the review README). Left for a reviewed change, since rule
+      text and preview bytes may be hashed into records: `rules/color.yaml`'s
+      `color.lines.width` notes still say a 0.41 mm line's printing is untested (the
+      print showed it does not print as a line); the six detection rules' summaries say
+      "Under `thin_lines: widen`" but apply to gap too; `colors.py` `LINES_LEGEND` says
+      "untested in print" for widen.
+    - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
 
 **Ideas, not started:** owner-generated "print-friendly" input art (flat colors, plain
 background), recorded with its prompt and model, run through the unchanged pipeline.

@@ -105,9 +105,12 @@ parameter not set, at a stage that fails, and after a color plan that is not rea
 then prints one line per stage (done, stale or not run, with the verdict) and what waits
 for the owner (parameters to set, `preview.png` and `regions.png` to check). `tdmg job
 status NAME` prints the same without running. For the colors stage, the five keys `tdmg
-colors` takes as flags are passed as flags, and `outline_color`, `merge` and
-`outline_width_mm` through a config file holding only those, so `colors.json` records
-them with source `config` (details in `src/tdmg/job_runner.py`).
+colors` takes as flags are passed as flags, and the six it takes only from its config
+file (`outline_color`, `merge`, `outline_width_mm`, `thin_lines`, `line_width_mm` and
+`gap_width_mm`) through a config file holding only the ones set, so `colors.json` records
+them with source `config` (details in `src/tdmg/job_runner.py`). A width key set for a
+`thin_lines` mode that does not use it gets a `note:` line from `job run` (see "Color
+plans").
 
 **Confirmations (restructure Task 8).** `tdmg job confirm NAME --subject
 selection|colors|print --owner-said TEXT` records the owner's own words, verbatim, in
@@ -433,13 +436,21 @@ before any geometry is built.
    `flat.sliver.opening_width` and `flat.island.min_square_side`.
 5. It smooths all region borders together (`edges`: `smooth`, the default, `furry` or
    `exact`).
+6. Thin drawn lines (`thin_lines`; see "Thin drawn lines" below): under `remove`, the
+   default, nothing more happens, and cleanup (step 4) has already removed them. Under
+   `widen` or `gap`, the lines were found on the extracted colors (before steps 2 to 4),
+   and they are now drawn (`widen`) or cut as grooves (`gap`) on the smoothed fine map,
+   after cleanup and smoothing, so cleanup's `flat.sliver.opening_width` does not erase
+   them.
 
 **Settings:** command-line flags override a YAML file given with `--config`, and the file
 overrides the rules and the printer profile. Unknown keys and values are refused. The
 keys are `colors` (the most colors in the final palette; default 4, the AMS lite's
 slots), `extract`, `edges`, `base` (`auto` is the largest color), `outlines`,
 `outline_color` (`auto`, `none`, or a list of extraction indices such as `[3]`), `merge` (a list of
-`[from, into]` extraction indices) and `outline_width_mm`. For example:
+`[from, into]` extraction indices), `outline_width_mm`, `thin_lines` (`remove`, `widen`
+or `gap`), `line_width_mm` and `gap_width_mm`. The last six are config-file keys only;
+there is no flag for them. For example:
 
 ```yaml
 colors: 4
@@ -447,9 +458,68 @@ outlines: keep
 merge: [[4, 1]]   # fold extracted color 4 into color 1
 ```
 
+**Thin drawn lines** (`thin_lines`; designs `docs/plans/2026-11-19-widen-lines-design.md`
+and `docs/plans/2026-11-22-gap-lines-design.md`). A thin line drawn inside one other
+color, such as the red lines on `roadie-thanksgiving`'s brown turkey, is narrower than
+cleanup's floor, so by default it is lost. The three modes:
+- **`remove`** (the default): cleanup removes the line; its pixels go to the color around
+  it. The record is the one from before the setting existed.
+- **`widen`:** each line is drawn in its own color at `line_width_mm` (default the rule
+  `color.lines.width`, 0.41 mm), inside the color around it (its host). The width must
+  be above `flat.sliver.opening_width` (0.4 mm). **Do not expect a colored line this
+  thin to print.** The owner's print of `roadie-thanksgiving` at 0.41 mm, face up, left
+  an open, dark groove where each red line should have been, not a red line
+  (`research/verification/2026-11-22-thin-line-print/README.md`). The required check
+  `F3.line_coverage` FAILs such lines (see "Slicing a colored folder").
+- **`gap`:** each line is cut out of the colored skin as an empty groove,
+  `gap_width_mm` wide (default the rule `color.lines.gap_width`, 0.41 mm) and as deep
+  as the skin (`color.skin.depth_mm`), with the base body below it. No plastic is
+  printed in the groove, so the groove itself is the border line. This is the way to get
+  a border line: it is what the owner's print showed, and the owner liked it as a border.
+  The width only needs to be above 0: a groove holds no plastic, so cleanup's floor does
+  not apply to it. One print at 0.41 mm, face up, is the only evidence for this width;
+  how deep the printed groove came out was not seen.
+
+Both `widen` and `gap` find the lines the same way: a thin, elongated piece of one
+extracted color that lies inside one other color, by the six rules `color.lines.*`
+(`host_share`, `min_elongation`, `loop_path_factor`, `run_tolerance`, `close_reach`,
+`ridge_smooth`). The search runs at the mode's width (`line_width_mm` or
+`gap_width_mm`), so the width also sets which lines are found: a width far from the
+drawn lines' width finds none, and a gap plan then says so in a `warning:` line. A line
+found is recorded but not drawn or cut, with the reason, when its host ends in no final
+color, when it would change no pixel, or (under `widen` only) when its own color ends in
+no final color or in the same final color as its host after a merge.
+Under `gap`, a color used only by the lines leaves the palette, because the lines went to
+their host in cleanup. Each mode records only its own width key. A width key set for the
+other mode (or under `remove`) is accepted, left out of the record, and named in a
+notice: `note: KEY is set but unused: it applies only under thin_lines MODE, ...`
+(from `tdmg colors --config` and from `tdmg job run`). In a job:
+
+```bash
+tdmg job set NAME colors.thin_lines=gap colors.gap_width_mm=0.41
+```
+
 **Outputs:** `labels.png` (the region map), `regions.png` (the preview) and the record
 `colors.json`, whose `colors_id` hashes every input and setting. The preview shows the
 image, the extracted colors with their indices and flags, and the final regions.
+- Under `widen`, the preview draws the lines in their color, with a legend row
+  (`lines: N drawn at W mm after cleanup (thin_lines: widen); untested in print`).
+- Under `gap`, the preview shows the grooves in magenta, a display color only (no
+  filament), with a legend row (`gap (no plastic), N lines, W mm (thin_lines: gap)`).
+- In both, `labels.png` stays the cleaned map without the lines; `tdmg flat --colors`
+  draws or cuts them from the record. The command prints the same legend row.
+
+**The record under `widen` or `gap`:** the schema is `tdmg.colors/5` (a `remove` plan
+keeps `tdmg.colors/4`, byte for byte as before). `methods.lines` names the line method
+(`inside-one-color-lines/2` under `widen`, `inside-one-color-gaps/1` under `gap`), and
+the six line rules are in the identity. The `lines` block holds `width_mm` (the mode's
+width setting), `width_px`, the rules' values, notes and `items`, one per line found: its
+color and host (extraction indices, hex and final indices), its area, width and length
+in pixels, its ridge (the centre line, in half pixels), and whether it is drawn
+(`drawn`, under `widen`) or cut (`cut`, under `gap`), with the `reason` when not. A gap
+block also has `mode: "gap"` (absent means widen) and `cut_after` in place of
+`drawn_after`. `verify_colors` checks the block and rebuilds it with the rest of the
+plan, so a gap record never passes as a widen one, or the reverse.
 
 **Exit codes:** 0 means the plan is ready. 1 means the files are written but more colors
 remain than `colors` allows; choose merges from the preview and run again. A plan that is
@@ -466,8 +536,11 @@ which are checked in form only: the software versions, where each setting came f
 config file's hash, and which colors vanished in smoothing. A plan made on a machine whose
 results differ is refused too; the owner-image results are measured on the Windows PC only.
 
-**Not proven:** every color rule is an untested hypothesis set from two images, and
-nothing has been printed from a color plan.
+**Not proven:** the plan's color rules are untested hypotheses set from two images (the
+line rules from one), except `color.lines.gap_width`. That one rests on a single print:
+`roadie-thanksgiving` with `thin_lines: widen` at 0.41 mm, face up, whose lines came out
+as grooves. No plan with `thin_lines: gap` has been printed. The prints from color plans
+are listed on the [C2 attribute page](../print-types/attributes/color-multi.md).
 
 ## Colored bodies (`tdmg flat --colors`, 2026-11-12)
 
@@ -500,6 +573,23 @@ it. It checks the plan with `verify_colors` first. It refuses, and writes nothin
 - A plan made with `outlines: keep` and an outline color gets **no glue version**: a
   drawn outline is not realistic to glue on, and the plan does not record which pixels
   are the band. For a glue print, make the plan with `outlines: drop`.
+- **Thin drawn lines** (`thin_lines: widen` or `gap`): the plan's lines are drawn or cut
+  on the model's own fine map, right after smoothing, at the plan's width on the model's
+  scale (which can differ slightly from the plan's preview scale).
+  - Under `widen`, each drawn line becomes part of its color's body.
+  - Under `gap`, each groove gets the base body up to T − 0.6 mm and nothing above it,
+    so the groove is open to the top; `F4.color_partition` takes the grooves' volume out
+    of the sum.
+  - A model with at least one drawn line or groove gets **no glue version**; for a glue
+    print, make the plan with `thin_lines: remove`. A line the plan records as drawn or
+    cut that does not reach the model (after smoothing and the clipping to the outline)
+    is named in a warning.
+  - `colored.json` gets a `lines` block: `drawn` (the number of lines in the model) or,
+    under `gap`, `mode: "gap"` and `cut` (the number of grooves), then `width_mm`,
+    `width_px` (on the model's scale), `method`, `centre_method` and `centre_lines`: each
+    line's centre line in model mm (points and edges, its plan item and host; under
+    `widen` also its color). `tdmg slice` measures these (next section). `top.png` shows
+    grooves in the preview's magenta.
 
 **Outputs:** `ams-base.stl` and `ams-color-<i>-<rrggbb>.stl` (one per inlay color),
 `model.3mf` (the same AMS bodies as one multicolor 3MF: one object with one closed shell

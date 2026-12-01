@@ -1,5 +1,10 @@
 # Thin drawn lines as gaps: design
 
+**Built** (note added 2026-12-01): `thin_lines: gap` and its required check
+`F3.gap_open` are built and pushed, in commits 8bc2e0c (Tasks 1-2) and 46b958a (Tasks
+3-5, with the Codex review). Plan: `docs/plans/2026-11-23-gap-lines.md`. No plan with
+`thin_lines: gap` has been printed yet. The status below is the design's own.
+
 **Status:** approved by the owner on 2026-11-23 ("yes, proceed"). Not built yet. It is
 built after the widen plan's Task 5b (`docs/plans/2026-11-19-widen-lines.md`), whose
 line-coverage measurement it reuses.

@@ -1,5 +1,12 @@
 # Widen thin drawn lines instead of removing them: design
 
+**Built** (note added 2026-12-01): `thin_lines: widen` and its required check
+`F3.line_coverage` are built and pushed. Task 5b is commit 2a66fec; the Codex review
+fixes are ceed878. Plan: `docs/plans/2026-11-19-widen-lines.md`. The owner's print at
+0.41 mm (`research/verification/2026-11-22-thin-line-print/README.md`) showed that a line
+this thin does not print as a colored line; for a border line, see `thin_lines: gap`
+(`docs/plans/2026-11-22-gap-lines-design.md`). The status below is the design's own.
+
 **Status:** approved by the owner on 2026-11-19 ("perfect!"). Not built yet. The
 implementation plan comes next (`docs/plans/2026-11-19-widen-lines.md`).
 
