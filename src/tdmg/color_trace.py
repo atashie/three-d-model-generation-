@@ -1,0 +1,363 @@
+"""The traced outline on the fine map: `colors.outlines: trace`
+(docs/plans/2026-12-01-traced-outline-and-hole.md, Task 3; design
+docs/plans/2026-12-01-traced-outline-design.md, part "The design", items 3 and 4). Pure
+functions, with no I/O and no rule read: the caller passes every value in pixels.
+
+The method is the prototype the owner approved,
+research/verification/2026-12-01-traced-outline/v2.py, with these differences (plan,
+"Questions before building"): the line is painted over smooth_labels' fine map instead of
+every fine pixel taking the nearest color (item 2); the cutout's outside is filled before
+the blur (item 3); the clip and the cleanup use the model's outline S, sampled at the
+fine-pixel centres, instead of the prototype's own blurred mask (item 5); the line grows
+by the given grow_px (from stroke_width_px, item 4) instead of v2.py's fixed median; the
+color conversion is tdmg.color's float64 CIELAB instead of OpenCV's 8-bit Lab.
+
+Coordinates: the fine map has supersample s; fine pixel (row i, column j) is the cell
+[j/s, (j + 1)/s] x [i/s, (i + 1)/s] of the source's pixel-cell coordinates, with its
+centre at ((j + 0.5)/s, (i + 0.5)/s), as tdmg.smoothing.smooth_labels. Widths and radii
+are given in source pixels and multiplied by s here. s must be a power of two (1, 2, 4,
+8, ...; the default supersample is 4): OpenCV's bicubic resize places fine row i at
+source row (i + 0.5)/s - 0.5, which is exact in float64 only when 1/s is, so only then
+does a band give the same values as one resize of the whole image (measured 2026-12-01 in
+the Task 3 review: maximum difference 0.0 at s = 2, 4, 8 and about 1e-4 at s = 3, 5, 6,
+7). Any other s is refused.
+
+trace_line, step by step:
+
+1. classify_fine: where on the fine map the drawing has the line color.
+   a. Fill: each source pixel outside the mask takes the RGB of its nearest mask pixel
+      (scipy's exact Euclidean distance transform, return_indices; skipped when the mask
+      covers the image). The cutout is black outside the mask, and a blur of that black
+      would draw a false dark rim along the subject's edge. Which of several equally near
+      mask pixels is taken is deterministic for a scipy build; it only affects pixels
+      outside the mask.
+   b. Blur: OpenCV GaussianBlur in float64, sigma blur_px in x and y, BORDER_REPLICATE,
+      against the JPEG's noise (the rule color.outline.trace_blur_px). Skipped at 0.
+   c. Upsample: OpenCV resize, INTER_CUBIC, float64, by s in x and y, so the soft line's
+      sub-pixel edges come through (v2.py). It runs in bands of _band_rows fine rows, each
+      from its source rows plus a margin of _CUBIC_MARGIN rows each side; that gives the
+      same values as one resize of the whole image (bicubic reads 2 source rows each side;
+      measured 2026-12-01: maximum difference 0.0 with a 2-row margin, 16.95 with 1;
+      tests/test_color_trace.py compares band sizes). Values are clipped to [0, 255].
+   d. Nearest color: each fine pixel goes to CIELAB (tdmg.color.srgb_to_lab, float64, no
+      BLAS) and takes the palette color at the least squared CIELAB distance, summed per
+      channel in a fixed order; a strict < keeps the lowest index on a tie. The indices
+      are returned in the smallest unsigned dtype that holds them (uint8 for up to 256
+      colors), to save memory at the job's size (about 68 M fine pixels).
+2. drawn: the fine pixels inside S (`inside`) that took the line color.
+3. Growth: every fine pixel inside S whose centre is within grow_px x s of a drawn pixel's
+   centre takes the line color (grow_line: an exact disc dilation). This thickens the
+   line evenly on both sides, with no ridge spurs or end blobs (design item 3).
+4. Cleanup (design item 4): for each label present inside S, its fine pixels inside S are
+   opened at opening_px x s (tdmg.color.open_mask, whose error bound is documented
+   there); the union of what each opening keeps is `kept`. Every other pixel inside S
+   (`removed`) takes the label of its nearest kept pixel (nearest_kept: exact squared
+   distances, the lowest label on a tie). So every line part left is one the opening
+   keeps (for a straight strip: wider than the opening; open_mask removes a strip of
+   width <= the opening), and a narrower strip of any color goes to its neighbours.
+   If no pixel inside S survives the opening, nothing is cleaned: the map is left as
+   grown, and this width guarantee then does not hold.
+5. Fine pixels outside S are never changed.
+
+Every step is deterministic: the fill and the distances are exact integer distance
+transforms; the blur and the upsample are fixed float64 OpenCV kernels; the color test is
+explicit float64 arithmetic with a fixed tie rule; the dilation is an exact disc on
+integer offsets; the opening is a deterministic set operation whose error bound is
+open_mask's. Band sizes (_BAND_ROWS, _CLASSIFY_BAND_ROWS) bound the working memory only
+and do not change the result.
+
+The fixed parts of the method (bicubic upsample, the disc growth, nearest-kept fill) are
+the prototype's definition, not thresholds. The numbers in use (blur, growth, opening,
+supersample) come in as arguments from the rules and the record.
+"""
+
+from __future__ import annotations
+
+import math
+import numbers
+from dataclasses import dataclass
+from fractions import Fraction
+
+import cv2
+import numpy as np
+import shapely
+from scipy import ndimage
+
+from tdmg.color import d2_nearest, open_mask, srgb_to_lab
+
+TRACE_METHOD = "traced-outline/1"
+BLUR_RULE = "color.outline.trace_blur_px"
+
+# Fine rows classified (and tested for inside) at a time. It bounds the working memory
+# only: every fine pixel is computed from the same values by the same arithmetic whatever
+# the band, so the result does not depend on it.
+_BAND_ROWS = 512
+
+# Fine rows classified at a time by classify_fine. Memory only, as _BAND_ROWS, but
+# smaller: srgb_to_lab makes several float64 copies of a band of (rows, W * s, 3).
+_CLASSIFY_BAND_ROWS = 128
+
+# Source rows added above and below each band before the bicubic resize. Bicubic reads two
+# source rows on each side of a sample, so two rows make each band equal to the whole
+# resize (measured 2026-12-01: maximum difference 0.0 with 2 rows, 16.95 with 1). Part of
+# the method, not a threshold.
+_CUBIC_MARGIN = 2
+
+
+class TraceError(ValueError):
+    """Bad input to tdmg.color_trace."""
+
+
+@dataclass(frozen=True, eq=False)
+class Traced:
+    """The result of trace_line. eq=False: compared by identity (numpy arrays).
+
+    fine: the new fine map, in the input's dtype, with the read-only flag set.
+    drawn_px: fine pixels inside S that took the line color (before growth).
+    grown_px: fine pixels that the growth added to the line.
+    cleaned_px: fine pixels whose label the cleanup changed.
+    """
+
+    fine: np.ndarray
+    drawn_px: int
+    grown_px: int
+    cleaned_px: int
+
+
+def _int(name: str, value, low: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or int(value) < low:
+        raise TraceError(f"{name} must be an integer >= {low}, got {value!r}")
+    return int(value)
+
+
+def _number(name: str, value, *, positive: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise TraceError(f"{name} must be a number, got {value!r}")
+    value = float(value)
+    if not math.isfinite(value) or value < 0 or (positive and value == 0):
+        bound = "> 0" if positive else ">= 0"
+        raise TraceError(f"{name} must be finite and {bound}, got {value!r}")
+    return value
+
+
+def _palette(palette_rgb) -> np.ndarray:
+    pal = np.asarray(palette_rgb)
+    if pal.dtype != np.uint8 or pal.ndim != 2 or pal.shape[1] != 3 or pal.shape[0] < 1:
+        raise TraceError(f"palette_rgb must be (k, 3) uint8, got {pal.dtype} {pal.shape}")
+    return pal
+
+
+def _supersample(value) -> int:
+    s = _int("supersample", value, 1)
+    if s & (s - 1):
+        raise TraceError(f"supersample must be a power of two (1, 2, 4, 8, ...), got {s}: "
+                         "only then is the banded bicubic upsample equal to a whole one")
+    return s
+
+
+def _source(cutout_rgb, mask) -> tuple[np.ndarray, np.ndarray]:
+    rgb = np.asarray(cutout_rgb)
+    mask = np.asarray(mask)
+    if rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
+        raise TraceError(f"cutout_rgb must be (H, W, 3) uint8, got {rgb.dtype} {rgb.shape}")
+    if mask.shape != rgb.shape[:2]:
+        raise TraceError(f"mask must be {rgb.shape[:2]}, got {mask.shape}")
+    mask = mask.astype(bool, copy=False)
+    if not mask.any():
+        raise TraceError("mask has no pixel")
+    return rgb, mask
+
+
+def _index_dtype(k: int) -> type:
+    """The smallest unsigned dtype that holds the indices 0..k-1."""
+    return next(d for d in (np.uint8, np.uint16, np.uint32) if k - 1 <= np.iinfo(d).max)
+
+
+def classify_fine(cutout_rgb, mask, supersample, palette_rgb, blur_px, *,
+                  _band_rows=_CLASSIFY_BAND_ROWS) -> np.ndarray:
+    """The palette index ((H * s, W * s), the smallest unsigned dtype that holds k - 1:
+    uint8 up to 256 colors) of each fine pixel of the cutout: fill outside the mask, blur,
+    bicubic upsample, nearest palette color in CIELAB (module docstring, step 1).
+    cutout_rgb: (H, W, 3) uint8. supersample: a power of two. TraceError for any invalid
+    argument."""
+    rgb, mask = _source(cutout_rgb, mask)
+    s = _supersample(supersample)
+    pal = _palette(palette_rgb)
+    blur = _number("blur_px", blur_px)
+    band = _int("_band_rows", _band_rows, 1)
+
+    if mask.all():
+        filled = rgb.astype(np.float64)
+    else:
+        iy, ix = ndimage.distance_transform_edt(~mask, return_distances=False,
+                                                return_indices=True)
+        filled = rgb[iy, ix].astype(np.float64)
+        del iy, ix
+    if blur > 0:
+        filled = cv2.GaussianBlur(filled, (0, 0), blur, sigmaY=blur,
+                                  borderType=cv2.BORDER_REPLICATE)
+    h, w = mask.shape
+    plab = srgb_to_lab(pal.astype(np.float64))
+    out = np.empty((h * s, w * s), _index_dtype(pal.shape[0]))
+    for a in range(0, h * s, band):
+        b = min(a + band, h * s)
+        r0 = max(0, a // s - _CUBIC_MARGIN)
+        r1 = min(h, -(-b // s) + _CUBIC_MARGIN)
+        up = cv2.resize(filled[r0:r1], (w * s, (r1 - r0) * s),
+                        interpolation=cv2.INTER_CUBIC)[a - r0 * s:b - r0 * s]
+        lab = srgb_to_lab(np.clip(up, 0.0, 255.0))
+        del up
+        best = np.full(lab.shape[:2], np.inf)
+        idx = np.zeros(lab.shape[:2], out.dtype)
+        for k, p in enumerate(plab):
+            d = ((lab[..., 0] - p[0]) ** 2 + (lab[..., 1] - p[1]) ** 2) + (lab[..., 2] - p[2]) ** 2
+            closer = d < best
+            best[closer] = d[closer]
+            idx[closer] = k
+        out[a:b] = idx
+    return out
+
+
+def grow_line(drawn: np.ndarray, radius: float) -> np.ndarray:
+    """bool: every pixel whose centre is within radius (<=) of a drawn pixel's centre.
+
+    An exact disc dilation: the kernel is the integer offsets (dy, dx) with
+    dy^2 + dx^2 <= radius^2, compared exactly (the float radius as a Fraction), applied
+    with OpenCV dilate on uint8 (beyond the array counts as not drawn). radius 0 returns a
+    copy."""
+    drawn = np.asarray(drawn)
+    if drawn.ndim != 2:
+        raise TraceError(f"drawn must be 2-D, got shape {drawn.shape}")
+    radius = _number("radius", radius)
+    drawn = drawn.astype(bool)
+    m = math.floor(radius)
+    if m == 0 or not drawn.any():
+        return drawn.copy()
+    rr = Fraction(radius) ** 2
+    d = np.arange(-m, m + 1)
+    kernel = np.array([[dy * dy + dx * dx <= rr for dx in d] for dy in d], np.uint8)
+    grown = cv2.dilate(drawn.astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT,
+                       borderValue=0)
+    return grown.astype(bool)
+
+
+def fine_inside(region_mm, transform: dict, shape: tuple[int, int],
+                supersample: int) -> np.ndarray:
+    """bool (H * s, W * s): the fine pixels whose centres lie inside region_mm.
+
+    As tdmg.flat.rasterise, at the fine-pixel centres: column j is at x = (j + 0.5)/s and
+    row i at y = (i + 0.5)/s in source pixel-cell coordinates, mapped to model mm by
+    to_model's transform (x_mm = (x - x0) * scale, y_mm = (y1 - y) * scale), and tested
+    with shapely's contains_xy (an exact point-in-polygon test) on the prepared region.
+    Only the region's bounding box, widened by one fine pixel, is tested, in bands of
+    _BAND_ROWS rows (memory only). shape is the source (H, W). A copy of region_mm is
+    prepared; the caller's geometry is left as it is."""
+    s = _int("supersample", supersample, 1)
+    h, w = (_int("shape", v, 0) for v in shape)
+    inside = np.zeros((h * s, w * s), bool)
+    if region_mm is None or region_mm.is_empty:
+        return inside
+    scale, x0, y1 = (float(transform[k]) for k in ("scale_mm_per_px", "x0_px", "y1_px"))
+    minx, miny, maxx, maxy = region_mm.bounds
+    c0 = max(math.floor((minx / scale + x0) * s) - 1, 0)
+    c1 = min(math.ceil((maxx / scale + x0) * s) + 1, w * s)
+    r0 = max(math.floor((y1 - maxy / scale) * s) - 1, 0)
+    r1 = min(math.ceil((y1 - miny / scale) * s) + 1, h * s)
+    if c0 >= c1 or r0 >= r1:
+        return inside
+    region_mm = shapely.from_wkb(shapely.to_wkb(region_mm))  # a copy, prepared below
+    shapely.prepare(region_mm)
+    x_mm = ((np.arange(c0, c1) + 0.5) / s - x0) * scale
+    for a in range(r0, r1, _BAND_ROWS):
+        b = min(a + _BAND_ROWS, r1)
+        y_mm = (y1 - (np.arange(a, b) + 0.5) / s) * scale
+        xx, yy = np.meshgrid(x_mm, y_mm)
+        inside[a:b, c0:c1] = shapely.contains_xy(region_mm, xx, yy)
+    return inside
+
+
+def nearest_kept(labels: np.ndarray, kept: np.ndarray, where: np.ndarray) -> np.ndarray:
+    """A copy of labels in which each pixel of `where` takes the label of its nearest kept
+    pixel (exact squared distance between pixel centres, tdmg.color.d2_nearest); a tie
+    between labels goes to the lowest label (labels in ascending order, strict <).
+
+    The work is cropped to the bounding box of kept | where, which holds every candidate,
+    so it equals the whole-image result. TraceError if where has pixels and kept none."""
+    labels = np.asarray(labels)
+    kept = np.asarray(kept, bool)
+    where = np.asarray(where, bool)
+    if labels.ndim != 2 or kept.shape != labels.shape or where.shape != labels.shape:
+        raise TraceError("labels, kept and where must be 2-D arrays of one shape")
+    out = labels.copy()
+    if not where.any():
+        return out
+    if not kept.any():
+        raise TraceError("no kept pixel to take a label from")
+    both = kept | where
+    rows, cols = np.flatnonzero(both.any(1)), np.flatnonzero(both.any(0))
+    box = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+    lab, kp, wh = labels[box], kept[box], where[box]
+    ty, tx = np.nonzero(wh)
+    best = np.full(ty.size, np.iinfo(np.int64).max, np.int64)
+    take = np.zeros(ty.size, labels.dtype)
+    for c in np.unique(lab[kp]):
+        d = d2_nearest(kp & (lab == c), ty, tx)
+        closer = d < best
+        best[closer] = d[closer]
+        take[closer] = c
+    sub = out[box]
+    sub[ty, tx] = take
+    return out
+
+
+def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line_index,
+               blur_px, grow_px, opening_px, _band_rows=_CLASSIFY_BAND_ROWS) -> Traced:
+    """The fine map with the drawn line traced, grown and cleaned up (module docstring).
+
+    fine: smooth_labels' fine map (H * s, W * s) for the cutout's (H, W). inside: bool, the
+    fine pixels inside the model outline S (fine_inside). palette_rgb: (k, 3) uint8, the
+    final palette; line_index: the line color's index in it. cutout_rgb: (H, W, 3) uint8.
+    supersample: a power of two. blur_px, grow_px (>= 0) and opening_px (> 0) are in
+    source pixels. If no pixel inside S survives the opening, nothing is cleaned.
+    TraceError for any invalid argument."""
+    s = _supersample(supersample)
+    rgb, mask = _source(cutout_rgb, mask)
+    fine = np.asarray(fine)
+    h, w = mask.shape
+    if fine.ndim != 2 or fine.shape != (h * s, w * s):
+        raise TraceError(f"fine must be {(h * s, w * s)} for the cutout, got {fine.shape}")
+    if not np.issubdtype(fine.dtype, np.integer):
+        raise TraceError(f"fine must hold integer labels, got {fine.dtype}")
+    inside = np.asarray(inside)
+    if inside.shape != fine.shape:
+        raise TraceError(f"inside must be {fine.shape}, got {inside.shape}")
+    inside = inside.astype(bool, copy=False)
+    pal = _palette(palette_rgb)
+    line = _int("line_index", line_index, 0)
+    if line >= pal.shape[0]:
+        raise TraceError(f"line_index {line} is not in a palette of {pal.shape[0]}")
+    if line > np.iinfo(fine.dtype).max:
+        raise TraceError(f"line_index {line} does not fit in {fine.dtype}")
+    blur = _number("blur_px", blur_px)
+    grow = _number("grow_px", grow_px)
+    opening = _number("opening_px", opening_px, positive=True)
+
+    drawn = (classify_fine(rgb, mask, s, pal, blur, _band_rows=_band_rows) == line) & inside
+    grown = grow_line(drawn, grow * s) & inside
+    out = fine.copy()
+    out[grown] = line
+    grown_px = int(np.count_nonzero(grown & ~drawn))
+
+    kept = np.zeros(out.shape, bool)
+    for c in np.flatnonzero(np.bincount(out[inside])):
+        kept |= open_mask((out == c) & inside, opening * s)
+    kept &= inside
+    removed = inside & ~kept
+    cleaned_px = 0
+    if removed.any() and kept.any():
+        filled = nearest_kept(out, kept, removed)
+        cleaned_px = int(np.count_nonzero(filled != out))
+        out = filled
+    out.setflags(write=False)
+    return Traced(fine=out, drawn_px=int(np.count_nonzero(drawn)), grown_px=grown_px,
+                  cleaned_px=cleaned_px)

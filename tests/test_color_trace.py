@@ -1,0 +1,232 @@
+"""tdmg.color_trace: the traced outline on the fine map
+(docs/plans/2026-12-01-traced-outline-and-hole.md, Task 3)."""
+import numpy as np
+import pytest
+import shapely
+from scipy import ndimage
+
+from tdmg.color_trace import (
+    TraceError,
+    classify_fine,
+    fine_inside,
+    grow_line,
+    nearest_kept,
+    trace_line,
+)
+from tdmg.flat import to_model
+from tdmg.smoothing import smooth_labels
+
+S = 4
+WHITE, RED, GREEN = (240, 240, 240), (200, 30, 30), (48, 76, 65)
+PALETTE = np.array([WHITE, RED, GREEN], np.uint8)
+LINE = 2
+
+
+def soft_vline(h, w, centre, width, left=WHITE, right=WHITE, ink=GREEN):
+    """A vertical line `width` px wide centred at column coordinate `centre` (pixel-cell
+    coordinates), anti-aliased by exact area coverage, as a JPEG's soft line; the two
+    sides take `left` and `right`, split at the centre."""
+    x0, x1 = centre - width / 2, centre + width / 2
+    cols = np.arange(w, dtype=float)
+    cover = np.clip(np.minimum(cols + 1, x1) - np.maximum(cols, x0), 0.0, 1.0)
+    bg = np.where((cols + 0.5 < centre)[:, None], np.array(left, float),
+                  np.array(right, float))
+    row = cover[:, None] * np.array(ink, float) + (1 - cover[:, None]) * bg
+    return np.repeat(np.rint(row)[None], h, axis=0).astype(np.uint8)
+
+
+def fine_of(labels):
+    return smooth_labels(np.asarray(labels, np.int32), 0.0, S).fine
+
+
+def run(rgb, labels, **kw):
+    h, w = labels.shape
+    args = {"cutout_rgb": rgb, "mask": np.ones((h, w), bool),
+            "inside": np.ones((h * S, w * S), bool), "palette_rgb": PALETTE,
+            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0}
+    args.update(kw)
+    return trace_line(fine_of(labels), S, **args)
+
+
+def edges(row_mask):
+    j = np.flatnonzero(row_mask)
+    return int(j.min()), int(j.max()) + 1
+
+
+@pytest.mark.parametrize("centre", [30.0, 30.3, 30.5, 30.75])
+def test_a_soft_line_between_two_colors_is_placed_within_a_fine_pixel(centre):
+    h, w = 40, 60
+    rgb = soft_vline(h, w, centre, 3.0, left=WHITE, right=RED)
+    labels = np.zeros((h, w), np.int32)
+    labels[:, round(centre):] = 1                 # drop gave the line to the sides
+    out = run(rgb, labels).fine
+    for i in range(8 * S, (h - 8) * S):
+        a, b = edges(out[i] == LINE)
+        assert abs((a + b) / 2 / S - centre) <= 1 / S, (i, a, b)
+
+
+def test_a_line_narrower_than_w_grows_by_e_on_both_sides():
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.3, 3.0)
+    labels = np.zeros((h, w), np.int32)
+    bare = run(rgb, labels, grow_px=0.0).fine
+    grown = run(rgb, labels, grow_px=1.25).fine
+    for i in range(8 * S, (h - 8) * S):
+        a0, b0 = edges(bare[i] == LINE)
+        a1, b1 = edges(grown[i] == LINE)
+        assert abs((a0 - a1) - 1.25 * S) <= 1 and abs((b1 - b0) - 1.25 * S) <= 1
+
+
+def test_every_line_part_left_after_cleanup_is_wider_than_the_opening():
+    # Top half drawn 2 px, bottom half 5 px; grown 0.25 px a side, opened at 3.5 px.
+    h, w = 64, 60
+    rgb = np.vstack([soft_vline(32, w, 30.5, 2.0), soft_vline(32, w, 30.5, 5.0)])
+    labels = np.zeros((h, w), np.int32)
+    before = run(rgb, labels, grow_px=0.25, opening_px=0.5).fine
+    after = run(rgb, labels, grow_px=0.25, opening_px=3.5).fine
+    assert (before[6 * S:26 * S] == LINE).any(axis=1).all()     # the thin half was traced
+    assert not (after[6 * S:26 * S] == LINE).any()              # and cleaned away
+    for i in range(38 * S, 58 * S):
+        a, b = edges(after[i] == LINE)
+        assert b - a > 3.5 * S
+
+
+def test_a_color_strip_narrower_than_the_opening_becomes_line():
+    h, w = 40, 80
+    rgb = np.full((h, w, 3), WHITE, np.uint8)
+    rgb[:, 20:23] = GREEN
+    rgb[:, 23:26] = RED                  # a 3 px red strip between two lines
+    rgb[:, 26:29] = GREEN
+    rgb[:, 50:75] = RED                  # a wide red area: stays red
+    labels = np.zeros((h, w), np.int32)
+    labels[:, 22:27] = 1                 # as drop leaves it: the strip plus the line halves
+    labels[:, 50:75] = 1
+    # The lines grow from 3 px to 4 px (0.5 px a side) and the red strip shrinks to 2 px.
+    # open_mask removes a straight strip of width <= the opening, so the opening must be
+    # below 4 px for the lines to stay (the plan's draft had 4.0, which removed them too).
+    out = run(rgb, labels, grow_px=0.5, opening_px=3.5).fine
+    rows = slice(8 * S, (h - 8) * S)
+    assert (out[rows, 23 * S:26 * S] == LINE).all()
+    assert (out[rows, 55 * S:70 * S] == 1).all()
+
+
+def test_pixels_outside_the_silhouette_and_the_input_are_unchanged():
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.3, 3.0)
+    fine = fine_of(np.zeros((h, w), np.int32))
+    inside = np.zeros(fine.shape, bool)
+    inside[:, : 30 * S] = True                         # the right half is outside S
+    before = fine.copy()
+    t = trace_line(fine, S, cutout_rgb=rgb, mask=np.ones((h, w), bool), inside=inside,
+                   palette_rgb=PALETTE, line_index=LINE, blur_px=0.8, grow_px=1.0,
+                   opening_px=1.0)
+    assert np.array_equal(fine, before)
+    assert t.fine.dtype == fine.dtype and not t.fine.flags.writeable
+    assert np.array_equal(t.fine[~inside], fine[~inside])
+    assert (t.fine[inside] == LINE).any() and t.drawn_px > 0 and t.grown_px > 0
+
+
+@pytest.mark.parametrize("radius", [0.0, 1.0, 2.5, 5.2])
+def test_grow_line_is_every_pixel_centre_within_the_radius(radius):
+    drawn = np.random.default_rng(1).random((50, 70)) > 0.97
+    assert np.array_equal(grow_line(drawn, radius),
+                          ndimage.distance_transform_edt(~drawn) <= radius)
+
+
+@pytest.mark.parametrize("s", [2, 4, 8])
+def test_classify_fine_does_not_depend_on_the_band_size(s):
+    rgb = np.random.default_rng(2).integers(0, 256, (37, 41, 3), dtype=np.uint8)
+    mask = np.ones((37, 41), bool)
+    mask[:5] = False
+    a = classify_fine(rgb, mask, s, PALETTE, 0.8, _band_rows=7)
+    b = classify_fine(rgb, mask, s, PALETTE, 0.8, _band_rows=100_000)
+    assert a.shape == (37 * s, 41 * s) and a.dtype == np.uint8 and np.array_equal(a, b)
+
+
+def test_a_supersample_that_is_not_a_power_of_two_is_refused():
+    # OpenCV's bicubic row coordinate (i + 0.5)/s - 0.5 is exact only when 1/s is, so
+    # banding is bit-equal to one whole resize only for s a power of two.
+    rgb = np.zeros((10, 10, 3), np.uint8)
+    with pytest.raises(TraceError, match="power of two"):
+        classify_fine(rgb, np.ones((10, 10), bool), 3, PALETTE, 0.8)
+    with pytest.raises(TraceError, match="power of two"):
+        trace_line(np.zeros((30, 30), np.uint8), 3, cutout_rgb=rgb,
+                   mask=np.ones((10, 10), bool), inside=np.ones((30, 30), bool),
+                   palette_rgb=PALETTE, line_index=LINE, blur_px=0.8, grow_px=0.0,
+                   opening_px=1.0)
+
+
+def test_classify_fine_ignores_the_black_outside_the_mask():
+    # The cutout is black outside the mask; with the nearest fill, a white subject's
+    # edge is not classified as a dark line.
+    rgb = np.zeros((30, 30, 3), np.uint8)
+    mask = np.zeros((30, 30), bool)
+    mask[5:25, 5:25] = True
+    rgb[mask] = WHITE
+    lab = classify_fine(rgb, mask, S, PALETTE, 0.8)
+    assert (lab[5 * S:25 * S, 5 * S:25 * S] == 0).all()
+
+
+def test_fine_inside_is_the_fine_centres_inside_the_region():
+    region_mm, transform = to_model(shapely.box(2.0, 3.0, 12.5, 9.25), 21.0)
+    inside = fine_inside(region_mm, transform, (12, 16), S)
+    i, j = np.mgrid[0:12 * S, 0:16 * S]
+    x, y = (j + 0.5) / S, (i + 0.5) / S
+    assert np.array_equal(inside, (x > 2) & (x < 12.5) & (y > 3) & (y < 9.25))
+
+
+def test_nearest_kept_takes_the_lowest_label_on_a_tie():
+    labels = np.array([[0, 5, 1]], np.int32)
+    kept = np.array([[True, False, True]])
+    assert nearest_kept(labels, kept, ~kept).tolist() == [[0, 0, 1]]
+    labels = np.array([[1, 5, 0]], np.int32)
+    assert nearest_kept(labels, kept, ~kept).tolist() == [[1, 0, 0]]
+
+
+def test_nearest_kept_refuses_where_without_a_kept_pixel():
+    labels = np.zeros((3, 3), np.int32)
+    with pytest.raises(TraceError):
+        nearest_kept(labels, np.zeros((3, 3), bool), np.ones((3, 3), bool))
+
+
+def test_fine_inside_does_not_prepare_the_callers_geometry():
+    region_mm, transform = to_model(shapely.box(2.0, 3.0, 12.5, 9.25), 21.0)
+    fine_inside(region_mm, transform, (12, 16), S)
+    assert not shapely.is_prepared(region_mm)
+
+
+@pytest.mark.parametrize("bad", [{"blur_px": -1.0}, {"grow_px": float("nan")},
+                                 {"opening_px": 0.0}, {"line_index": 3}])
+def test_bad_arguments_are_refused(bad):
+    h, w = 10, 10
+    with pytest.raises(TraceError):
+        run(np.zeros((h, w, 3), np.uint8), np.zeros((h, w), np.int32), **bad)
+
+
+def _trace_kw(h=10, w=10):
+    return {"cutout_rgb": np.zeros((h, w, 3), np.uint8), "mask": np.ones((h, w), bool),
+            "inside": np.ones((h * S, w * S), bool), "palette_rgb": PALETTE,
+            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0}
+
+
+@pytest.mark.parametrize("change", [
+    {"cutout_rgb": np.zeros((10, 10, 3), np.float64)},        # not uint8
+    {"cutout_rgb": np.zeros((10, 10, 3), np.uint16)},
+    {"cutout_rgb": np.zeros((10, 10), np.uint8)},             # not (H, W, 3)
+    {"cutout_rgb": np.zeros((10, 10, 4), np.uint8)},
+    {"mask": np.zeros((10, 10), bool)},                       # empty mask
+    {"mask": np.ones((10, 9), bool)},                         # mask shape
+    {"inside": np.ones((40, 36), bool)},                      # inside shape
+    {"palette_rgb": PALETTE.astype(np.int32)},                # palette dtype
+    {"palette_rgb": np.zeros((3, 4), np.uint8)},              # palette shape
+    {"fine": np.zeros((40, 40), np.float64)},                 # float fine map
+    {"fine": np.zeros((40, 36), np.uint8)},                   # fine shape
+    {"fine": np.zeros((40, 40, 1), np.uint8)},                # fine not 2-D
+    {"palette_rgb": np.zeros((300, 3), np.uint8), "line_index": 299},  # beyond uint8
+])
+def test_bad_inputs_are_refused(change):
+    kw = _trace_kw()
+    fine = change.pop("fine", np.zeros((40, 40), np.uint8))
+    kw.update(change)
+    with pytest.raises(TraceError):
+        trace_line(fine, S, **kw)
