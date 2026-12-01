@@ -125,3 +125,13 @@ def test_gap_width_rule_is_the_printed_width_calibrated_by_one_print():
     assert [(e.ref, e.provenance, e.validation) for e in rule.evidence
             if e not in calibrated] == [
         ("docs/plans/2026-11-22-gap-lines-design.md", "unverified", "untested")]
+
+
+def test_trace_blur_rule_is_a_one_image_hypothesis_in_source_pixels():
+    # docs/plans/2026-12-01-traced-outline-and-hole.md, Task 1
+    rule = RULES["color.outline.trace_blur_px"]
+    assert (rule.unit, rule.default, rule.kind) == ("px", 0.8, "hypothesis")
+    assert rule.best_validation == "untested"
+    assert rule.applies_to == {"color": ["C2"]}
+    assert {e.ref for e in rule.evidence} == {
+        "research/verification/2026-12-01-traced-outline/README.md"}

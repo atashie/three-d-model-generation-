@@ -779,7 +779,7 @@ def colors(
     base: Annotated[str | None, typer.Option(
         "--base", help="auto (default: the largest color) or a color index.")] = None,
     outlines: Annotated[str | None, typer.Option(
-        "--outlines", help="drop (default) or keep the cartoon outline.")] = None,
+        "--outlines", help="drop (default), keep or trace the cartoon outline.")] = None,
     config: Annotated[Path | None, typer.Option(
         "--config", help="YAML file with colors, extract, edges, base, outlines, "
                          "outline_color, merge, outline_width_mm, thin_lines, "

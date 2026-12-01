@@ -1083,3 +1083,7 @@ def test_bad_line_settings_are_refused(base, key, value, match):
 def test_only_the_added_colors_keys_may_be_missing(base):
     with pytest.raises(JobError, match="missing key 'outline_width_mm'"):
         validate_job(_drop(base, "stages.colors.outline_width_mm"))
+
+
+def test_colors_outlines_trace_is_a_valid_job_value(base):
+    validate_job(_set(base, "stages.colors.outlines", "trace"))

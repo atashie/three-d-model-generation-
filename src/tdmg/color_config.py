@@ -22,7 +22,11 @@ The keys (Task 7b added extract, outlines, outline_color and merge):
   given in a flag or the file is never raised, it is refused if below colors).
 - edges: smooth, furry or exact (default smooth).
 - base: auto or an index into the final palette (default auto).
-- outlines: drop or keep (default drop): what happens to the outline family.
+- outlines: drop, keep or trace (default drop): what happens to the outline family.
+  trace (docs/plans/2026-12-01-traced-outline-design.md) traces the drawn line from the
+  image on the fine map, thickens it evenly to at least outline_width_mm and cleans it up
+  there. trace cannot be combined with thin_lines widen or gap
+  (docs/plans/2026-12-01-traced-outline-and-hole.md, question 6).
 - outline_color: auto, none, or a non-empty list of distinct extraction indices (default
   auto): the outline family.
 - merge: a list of [from, into] pairs of extraction indices (default: none). Each `from`
@@ -33,6 +37,7 @@ The keys (Task 7b added extract, outlines, outline_color and merge):
   a finite number wider than the cleanup's opening (flat.sliver.opening_width), since
   cleanup removes strips at or below it (default: the rule color.outline.keep_width,
   source "rule"). It is part of the plan's identity under drop too, where it is unused.
+  Under trace it is the least width of the traced line.
 - thin_lines (docs/plans/2026-11-19-widen-lines.md, docs/plans/2026-11-23-gap-lines.md):
   remove, widen or gap (default remove). remove is the behaviour from before the key
   existed: cleanup removes thin drawn lines. widen draws the thin lines that lie inside
@@ -102,7 +107,7 @@ FURRY_RULE = "color.edges.furry_sigma_px"
 Edges = Literal["smooth", "furry", "exact"]
 Index = Annotated[StrictInt, Field(ge=0)]
 Base = Literal["auto"] | Index
-Outlines = Literal["drop", "keep"]
+Outlines = Literal["drop", "keep", "trace"]
 ThinLines = Literal["remove", "widen", "gap"]
 OutlineColor = Literal["auto", "none"] | Annotated[list[Index], Field(min_length=1)]
 MergePair = Annotated[list[Index], Field(min_length=2, max_length=2)]
@@ -376,6 +381,11 @@ def resolve_color_config(flags: dict, config_path: str | Path | None, rules: dic
     check_outline_width_setting(settings["outline_width_mm"], rules)
     if widens(settings):             # unused under remove and gap, so not compared there
         check_line_width_setting(settings["line_width_mm"], rules)
+    if traces(settings) and finds_lines(settings):
+        raise ColorConfigError(
+            f"outlines: trace cannot be combined with thin_lines {settings['thin_lines']} "
+            "yet (docs/plans/2026-12-01-traced-outline-and-hole.md, question 6); use "
+            "thin_lines: remove with outlines: trace")
     # gap_width_mm has no further check: its form (finite, above 0) is ColorConfig's, and a
     # groove is not compared with the opening.
     return ResolvedColorConfig(settings=settings, sources=sources, config_sha256=sha)
@@ -442,6 +452,12 @@ def cuts_gaps(settings) -> bool:
 def finds_lines(settings) -> bool:
     """True when settings (a mapping) finds the thin lines: thin_lines widen or gap."""
     return thin_lines_mode(settings) != "remove"
+
+
+def traces(settings) -> bool:
+    """True when settings (a mapping) has outlines trace: the line is traced on the fine
+    map (docs/plans/2026-12-01-traced-outline-design.md). The one test of trace."""
+    return isinstance(settings, Mapping) and settings.get("outlines") == "trace"
 
 
 def record_setting_keys(settings) -> tuple[str, ...]:

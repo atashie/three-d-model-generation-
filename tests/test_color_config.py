@@ -880,3 +880,30 @@ def test_unused_line_keys_name_a_width_its_mode_does_not_use(given, mode, unused
     for n in notes:
         assert n.startswith("note: ") and "unused" in n and "not recorded" in n
     assert unused_line_keys(given, {}) == unused_line_keys(given, {"thin_lines": "remove"})
+
+
+# --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 2) -------------
+
+def test_outlines_trace_is_accepted_from_a_flag_and_a_file(tmp_path):
+    from tdmg.color_config import traces
+    r = _resolve({"outlines": "trace"})
+    assert r.settings["outlines"] == "trace" and traces(r.settings)
+    r = _resolve(path=_config(tmp_path, "outlines: trace\noutline_width_mm: 0.55\n"))
+    assert (r.settings["outlines"], r.settings["outline_width_mm"]) == ("trace", 0.55)
+    assert not traces({"outlines": "keep"}) and not traces({})
+
+
+@pytest.mark.parametrize("mode", ["widen", "gap"])
+def test_trace_with_thin_lines_is_refused(tmp_path, mode):
+    path = _config(tmp_path, f"outlines: trace\nthin_lines: {mode}\n")
+    with pytest.raises(ColorConfigError, match=r"outlines: trace.*thin_lines"):
+        _resolve(path=path)
+
+
+def test_trace_width_must_be_wider_than_the_opening(tmp_path):
+    with pytest.raises(ColorConfigError, match="outline_width_mm"):
+        _resolve(path=_config(tmp_path, "outlines: trace\noutline_width_mm: 0.4\n"))
+
+
+def test_a_trace_record_holds_the_same_setting_keys_as_drop():
+    assert record_setting_keys({"outlines": "trace"}) == record_setting_keys({})

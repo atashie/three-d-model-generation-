@@ -125,6 +125,30 @@
       claim: "The controller's decision to use 0.5 mm, from the measurement and the owner's wish for a finer band than 0.6 mm. A decision, not a print result."
   notes: "In mm, not pixels, because it is a printed width. It must stay above flat.sliver.opening_width (0.4 mm) or cleanup removes the band; tests/test_rules.py checks that it does, and tdmg.color_config refuses an outline_width_mm at or below it. Close above the opening is not enough: at 0.45 mm (less than one pixel above it on the owner's images) cleanup removed up to 28.6% of the band. History: 0.6 mm (Task 7c, a round starting value); 0.45 mm (Task 7e-b, our reading of the owner's \"0.4 mm?\", since 0.4 mm equals the opening and cannot be used); 0.5 mm (after the measurement). Two images at 60 mm only; at other scales the margin over the opening in pixels changes. Whether a 0.5 mm band (about one 0.42 mm bead) prints cleanly is untested."
 
+- id: color.outline.trace_blur_px
+  kind: hypothesis
+  summary: "Under `outlines: trace`, the Gaussian blur (sigma, in source image pixels) applied to the cutout before it is upsampled to the fine map, where each fine pixel takes the nearest final color in CIELAB; it keeps JPEG noise from breaking the traced line into specks."
+  unit: px
+  default: 0.8
+  applies_to: {color: [C2]}
+  evidence:
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "the cutout is blurred (Gaussian, sigma 0.8 source px, against JPEG noise),"
+      provenance: primary
+      validation: untested
+      claim: "Our own prototype (v2.py; software only, no print) on one generated JPEG, roadie-holiday-ornament at 60 mm: the look the owner accepted used sigma 0.8 source px."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "| W 0.5, whole bird (SS 2) | 9 of 492,767 | 1,860 | 22,697 |"
+      provenance: primary
+      validation: untested
+      claim: "With it, over the whole bird at supersample 2, 9 of 492,767 drawn-line points had no traced line within one source pixel (software measurement)."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "vamazing work, the new image looks great."
+      provenance: unverified
+      validation: untested
+      claim: "The owner's verdict on the prototype's look, judged by eye on a screen. A preference, not a measurement."
+  notes: "In source pixels because the noise comes from the image's compression, not the print size. Not compared against other values: the README records no sweep of sigma. One image."
+
 - id: color.lines.width
   kind: hypothesis
   summary: "Default width at which `thin_lines: widen` draws a thin line that lies inside one other color (a drawn line, such as the red lines on a brown turkey). The line is drawn on the smoothed fine map, after cleanup and smoothing. The config key line_width_mm overrides it."
