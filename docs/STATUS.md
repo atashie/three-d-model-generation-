@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-01 (`thin_lines: gap` built, reviewed and pushed (46b958a); Task 6 docs for remove, widen and gap; `roadie-mural` paused).
+**Last updated:** 2026-12-01 (`thin_lines: gap` built, reviewed and pushed (46b958a); Task 6 docs for remove, widen and gap; `roadie-mural` paused; new job `roadie-holiday-ornament`, paused for a traced outline and a hanging hole).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -284,6 +284,27 @@ has been measured with calipers, and strength is not judged.
       "Under `thin_lines: widen`" but apply to gap too; `colors.py` `LINES_LEGEND` says
       "untested in print" for widen.
     - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
+
+11. **`roadie-holiday-ornament`, paused 2026-12-01 for two features.** A Christmas-ornament
+    Roadie (R2, 60 mm, the same width as the other Roadies; thickness not set). Source: a
+    generated JPEG (generator "gemini"), Roadie in a Santa hat on a brown disc; the owner
+    wants "only the bird.", the outline black, and "a small \"hole\" to loop string or an
+    ornament hanger".
+    - Selection confirmed ("yes, that's the bird, it looks great"). Colors not confirmed.
+      The job is set to `outlines: keep`, `outline_color: [1]` (the dark green), which
+      the owner rejected for missing and bleeding borders.
+    - **Traced outline:** design `docs/plans/2026-12-01-traced-outline-design.md`
+      (`colors.outlines: trace`: the line traced from the image on the fine map,
+      thickened evenly to 0.5 mm, then cleaned up), evidence
+      `research/verification/2026-12-01-traced-outline/`. The owner approved the
+      prototype's look and the design ("Yes, build it (Recommended)").
+    - **Hanging hole:** design `docs/plans/2026-12-01-hanging-hole-design.md`
+      (`colored_flat.hole_mm`, here 5 mm for a ribbon; a plain round through-hole on the
+      vertical through the balance point, as high as fits with `fdm.wall.min_thickness`
+      to the edge; on this job it lands in the hat). Owner's choices recorded there.
+    - **Next:** one plan for both features, then build, review, and rerun the job.
+    - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is
+      an ordinary color, smooth and in place, but parts under 0.4 mm are cleaned away.
 
 **Ideas, not started:** owner-generated "print-friendly" input art (flat colors, plain
 background), recorded with its prompt and model, run through the unchanged pipeline.

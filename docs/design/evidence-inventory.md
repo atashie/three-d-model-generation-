@@ -31,9 +31,9 @@ Records: 56. Counted as cited: 52 (50 by path, 0 by name only, 2 by an ambiguous
 | `docs/plans/2026-11-16-face-down-default.md` | cited |  | doc | 2 |  | 2 |  | 7 |  |  |  | 4 |  | 3 |  |
 | `docs/plans/2026-11-16-restructure-design.md` | cited | active work, stays where it is | doc | 3 |  |  |  | 5 |  |  |  | 4 |  | 5 | 1 |
 | `docs/plans/2026-11-16-restructure.md` | cited | active work, stays where it is | doc, status | 4 |  | 1 |  |  |  |  |  | 1 | 3 | 7 |  |
-| `docs/plans/2026-11-19-widen-lines-design.md` | cited |  | doc, status | 5 | 1 |  |  | 2 |  |  |  | 3 | 1 | 12 |  |
+| `docs/plans/2026-11-19-widen-lines-design.md` | cited |  | doc, status | 5 | 1 |  |  | 2 |  |  |  | 3 | 1 | 13 |  |
 | `docs/plans/2026-11-19-widen-lines.md` | cited |  | status | 4 |  | 5 |  | 15 |  |  |  |  | 1 | 7 |  |
-| `docs/plans/2026-11-22-gap-lines-design.md` | cited |  | doc, status | 3 | 1 | 1 |  |  |  |  |  | 2 | 1 | 6 |  |
+| `docs/plans/2026-11-22-gap-lines-design.md` | cited |  | doc, status | 3 | 1 | 1 |  |  |  |  |  | 2 | 1 | 7 |  |
 | `docs/plans/2026-11-23-gap-lines.md` | cited |  | status | 2 |  | 11 |  | 17 |  |  |  |  | 1 | 5 |  |
 | `research/experiments/2026-11-g3-local-vs-hosted` | cited |  | doc, status | 2 |  |  |  | 2 |  |  |  | 6 | 1 | 4 |  |
 | `research/reviews/2026-11-09-codex` | cited |  | doc | 2 |  |  | 2 |  |  |  |  | 2 |  | 2 |  |
@@ -64,7 +64,7 @@ Records: 56. Counted as cited: 52 (50 by path, 0 by name only, 2 by an ambiguous
 | `research/verification/2026-11-16-repeatability` | cited | active work, stays where it is | doc | 1 |  | 4 |  | 3 | 1 |  |  | 3 |  | 2 | 1 |
 | `research/verification/2026-11-17-owner-fixture-pixels` | cited |  | status |  |  | 3 |  |  |  |  |  |  | 1 |  |  |
 | `research/verification/2026-11-19-widen-lines` | cited |  | doc, status | 4 | 7 |  |  | 1 |  |  |  | 2 | 1 | 5 |  |
-| `research/verification/2026-11-22-thin-line-print` | cited |  | doc, status | 5 | 2 | 1 |  | 1 |  |  |  | 5 | 1 | 12 |  |
+| `research/verification/2026-11-22-thin-line-print` | cited |  | doc, status | 5 | 2 | 1 |  | 1 |  |  |  | 5 | 1 | 13 |  |
 | `research_notes/Image to printable 3D model landscape` | cited | kept in place (design section 6) | doc | 1 | 28 |  |  |  |  |  |  | 4 |  | 2 |  |
 | `research/reviews/2026-11-09-pc` | possibly cited (ambiguous name) |  |  | 1 |  |  | 1 |  |  |  |  |  |  | 1 |  |
 | `research/reviews/2026-11-16-restructure-design` | possibly cited (ambiguous name) | active work, stays where it is |  | 1 |  | 4 |  | 5 |  |  |  |  |  | 1 |  |
@@ -295,7 +295,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`, `research/revi
 Active work, stays where it is.
 
 - `docs/PLAN.md` (doc): lines 163
-- `docs/STATUS.md` (status): lines 129, 177, 333
+- `docs/STATUS.md` (status): lines 129, 177, 354
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 4, 52
 - `research/reviews/2026-11-16-restructure/README.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure/prompt.md` (record): lines 1
@@ -308,7 +308,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure-design.md`, `resear
 
 ### `docs/plans/2026-11-19-widen-lines-design.md`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 511
+- `.claude/skills/make-print/SKILL.md` (doc): lines 533
 - `docs/STATUS.md` (status): lines 239
 - `docs/guide/pipeline-and-gate.md` (doc): lines 461
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 12, 64, 338
@@ -320,6 +320,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure-design.md`, `resear
 - `research/reviews/2026-11-19-widen-lines/prompt-fixes2.md` (record): lines 1
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage.md` (record): lines 1
 - `research/reviews/2026-11-19-widen-lines/prompt.md` (record): lines 1
+- `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/verification/2026-11-19-widen-lines/README.md` (record): lines 4
 - `research/verification/2026-11-22-thin-line-print/README.md` (record): lines 4
 - `rules/color.yaml` (rule): lines 136
@@ -362,6 +363,7 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 - `docs/print-types/attributes/color-multi.md` (doc): lines 457
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage.md` (record): lines 9
 - `research/reviews/2026-11-23-gap-lines/README.md` (record): lines 6
+- `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/reviews/2026-11-23-gap-lines/prompt-gap-lines.md` (record): lines 3
 - `rules/color.yaml` (rule): lines 161
 - `tests/test_rules.py` (test): lines 127
@@ -526,7 +528,7 @@ Linked from kept records: `docs/plans/2026-11-16-face-down-default.md`.
 
 ### `research/reviews/2026-11-16-restructure`
 
-- `docs/STATUS.md` (status): lines 180, 335
+- `docs/STATUS.md` (status): lines 180, 356
 - `docs/plans/2026-11-16-restructure.md` (record): lines 460
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 361
 - `src/tdmg/color_slicing.py` (code, ambiguous name): lines 191, 399
@@ -806,7 +808,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`.
 
 ### `research/verification/2026-11-17-owner-fixture-pixels`
 
-- `docs/STATUS.md` (status): lines 349
+- `docs/STATUS.md` (status): lines 370
 - `tests/conftest.py` (test): lines 17, 54, 116
 
 ### `research/verification/2026-11-19-widen-lines`
@@ -836,6 +838,7 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 - `research/reviews/2026-11-19-widen-lines/README.md` (record): lines 52
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage-fixes.md` (record): lines 3
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage.md` (record): lines 5
+- `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/reviews/2026-11-23-gap-lines/prompt-gap-lines.md` (record): lines 3, 8
 - `rules/color.yaml` (rule): lines 156, 166
 - `src/tdmg/printed.py` (code): lines 104
@@ -967,7 +970,7 @@ A mention of a whole folder, such as `research/reviews/`, not one record.
 
 - `README.md` (doc): lines 77
 - `docs/PLAN.md` (doc): lines 164, 197
-- `docs/STATUS.md` (status): lines 8, 123, 329
+- `docs/STATUS.md` (status): lines 8, 123, 350
 - `docs/design/README.md` (doc): lines 6
 - `docs/design/jobs.md` (doc): lines 29
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 44, 45, 192
@@ -986,13 +989,13 @@ A mention of a whole folder, such as `research/reviews/`, not one record.
 ### `research/reviews`
 
 - `CLAUDE.md` (doc): lines 43
-- `docs/STATUS.md` (status): lines 396
+- `docs/STATUS.md` (status): lines 417
 - `docs/plans/2026-11-11-color-palette.md` (record): lines 556
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 232
 
 ### `research/verification`
 
-- `docs/STATUS.md` (status): lines 383
+- `docs/STATUS.md` (status): lines 404
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 128
 - `docs/plans/2026-11-16-restructure.md` (record): lines 117
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 7, 17, 21, 22, 40, 51, 214, 232, 279, 280
@@ -1137,13 +1140,18 @@ References this script could not tie to one record: a built path that stops at a
 
 | File | Line | Text | Why |
 |---|---|---|---|
-| `.claude/skills/make-print/SKILL.md` | 508 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
-| `.claude/skills/make-print/SKILL.md` | 510 | `research/verification/DATE-TOPIC/` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 323 | `research/verification/2026-12-01-traced-outline/border_diff.py` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 330 | `docs/plans/2026-12-01-traced-outline-design.md` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 530 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 532 | `research/verification/DATE-TOPIC/` | names no record in the tree |
 | `README.md` | 77 | `research/README.md` | names no record in the tree |
 | `docs/PLAN.md` | 165 | `research/README.md` | names no record in the tree |
 | `docs/STATUS.md` | 8 | `research/README.md` | names no record in the tree |
 | `docs/STATUS.md` | 123 | `research/README.md` | names no record in the tree |
-| `docs/STATUS.md` | 382 | `research/README.md` | names no record in the tree |
+| `docs/STATUS.md` | 296 | `docs/plans/2026-12-01-traced-outline-design.md` | names no record in the tree |
+| `docs/STATUS.md` | 299 | `research/verification/2026-12-01-traced-outline/` | names no record in the tree |
+| `docs/STATUS.md` | 301 | `docs/plans/2026-12-01-hanging-hole-design.md` | names no record in the tree |
+| `docs/STATUS.md` | 403 | `research/README.md` | names no record in the tree |
 | `docs/design/README.md` | 24 | `research/README.md` | names no record in the tree |
 | `docs/design/flat.md` | 80 | `research/reviews/2026-11-10-flat/` | names no record in the tree |
 | `docs/design/flat.md` | 86 | `research/reviews/2026-11-10-smoothing/` | names no record in the tree |

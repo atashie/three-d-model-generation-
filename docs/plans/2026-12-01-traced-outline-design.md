@@ -1,0 +1,103 @@
+# A traced outline for soft-edged drawings: design
+
+**Status:** the look was approved by the owner on 2026-12-01, on a prototype ("vamazing
+work, the new image looks great. Make sure you update all relevant documentaiton and
+skills with these learnings, then let's proceed"). Not built yet. The plan comes after
+the owner approves this design.
+
+**Evidence:** `research/verification/2026-12-01-traced-outline/README.md` (software
+measurements on one image; no print).
+
+## The problem
+
+`roadie-holiday-ornament` is a generated JPEG in which every color border carries a dark
+line about 0.39 mm wide at 60 mm. The owner wanted the line printed black. With
+`outlines: keep`, the owner said: "the image on the right has some missing borders as
+well as some borders that \"bleed over\" too much. Border lines should be smooth, as the
+are on teh original image".
+
+Cause: `keep` redraws the line at one width along the ridge of the pixels that the
+thinness rule calls outline. On a soft-edged JPEG the blend tones are their own extracted
+colors, so the family either misses parts of the line (gaps) or takes blend edges
+(bleed). Ridges of noisy masks also give spurs and blobs at joins and line ends.
+
+## The owner's choices (2026-12-01)
+
+- Offered "build the traced outline as a new feature (recommended)", "the same, printed
+  larger" or "accept today's result", the owner chose **1**: 60 mm, lines thickened to
+  the printable minimum.
+- After `extract: 4` with `outline_color: none` was shown (smooth, but the thinnest lines
+  lost), offered "A, a small thicken-instead-of-remove feature (recommended)" or "B, use
+  the existing setting now": "Go with A, but note that the image looks great in 3 of the
+  4 tiles (top right, bottom right, bottom left) but the top left tile has many errors in
+  teh outline placement".
+- Shown two thickening prototypes and asked whether the line or the color between lines
+  wins where both cannot print: "These are all bad - run a few iterations and review them
+  yourself, the revert to me". The third prototype (below) was approved.
+
+## Dead ends (measured; details in the evidence README)
+
+1. Every existing `keep` setting tried: missing 0-2.3% of the drawn line, or bleed
+   2.6-23.5% of the band, with lumps at joins.
+2. `extract: 4`, `outline_color: none`: the line as an ordinary color is smooth and in
+   place, but cleanup removes every part under 0.4 mm (the hat, pom-pom and band
+   outlines).
+3. Thickening the thin parts with `stroke_band` at source resolution: the outer-edge
+   rule of `stroke_band` ate the narrow red of the head feather; edges stayed
+   pixel-stepped.
+4. Giving thickened pixels back to colors that would lose area: it gave back almost all.
+
+## The design
+
+1. **Setting:** `colors.outlines` gains a third value, `trace` (with `drop`, the default,
+   and `keep`). It is an owner style choice. Plans without it are byte-identical to
+   today. `outline_color` picks the line color as under `keep` (`auto` or a list; the
+   core, the family's darkest member, is the line color). `outline_width_mm` is the
+   minimum printed line width W (default: the rule `color.outline.keep_width`, 0.5 mm;
+   it must exceed `flat.sliver.opening_width`, as under `keep`).
+2. **The colors stage** runs as under `drop`: the family's pixels go to the nearest other
+   color, then merges and cleanup, so the source-resolution labels hold no line. It
+   records the line color (the core's RGB, as `keep` paints it) and the drawn width
+   w = `stroke_width_px` of the family's strokes (the existing measure).
+3. **Tracing, on the fine map** (supersample s, after `smooth_labels`, where `widen`
+   draws and `gap` cuts):
+   - The cutout is blurred with a Gaussian of a new rule, color.outline.trace_blur_px
+     (planned; 0.8 source px: a hypothesis, measured on this image against JPEG noise), upsampled
+     bicubically to the fine grid, and converted to CIELAB.
+   - Each fine pixel inside the smoothed silhouette takes the nearest of the plan's
+     final colors plus the line color, in Lab. The pixels that take the line color are
+     the drawn line, placed between source pixels.
+   - The line is grown by a disc of radius e = max(0, (W - w x mm_per_px) / 2), in fine
+     pixels, and clipped to the silhouette. Every line grows by the same amount, so
+     joins and ends stay smooth (no ridges are used).
+   - The grown line is painted over the fine map.
+4. **Fine-map cleanup:** after painting, each color's regions on the fine map get the
+   same opening as cleanup (`flat.sliver.opening_width`, in fine pixels), and removed
+   pixels take the nearest kept pixel's color. Narrow color strips between lines (the
+   pointed feather tips) become line; that is the printable result.
+5. **Records and preview:** `colors.json` records the mode, the line color, w, W, e, the
+   blur and the method version. `regions.png` shows the traced fine map, so the owner
+   reviews exactly what is built, with a legend row for the line. A plan with a traced
+   line has no glue version, as under `keep`.
+6. **Geometry and checks:** the line is an ordinary inlay color in the 3D model, as a kept
+   band is. The required checks are those of a `keep` plan. The known open issue that
+   outline-kept plans can fail face down (STATUS) may apply; tdmg reports it per face.
+
+## Not covered here
+
+- **The hanging hole** for the ornament is a separate design. The job waits for both.
+- Photos (`roadie-mural`) have the same fringe problem but other causes too; trace may
+  help there, untested.
+- How a 0.5 mm black line between colors prints on the A1 is untested. The 0.41 mm red
+  lines of `roadie-thanksgiving` did not print; those were lines inside one color, drawn
+  by `widen`.
+
+## Testing
+
+- Unit tests on synthetic drawings: a soft line between two colors is placed within a
+  fine pixel of its drawn centre; every line is at least W wide after cleanup; a line
+  narrower than W grows by e on both sides; a color strip narrower than the opening
+  becomes line; `drop` and `keep` records are unchanged (byte comparison, as for
+  `thin_lines`).
+- On the job: the evidence README's measurements (missing and bleed) as a regression,
+  and the owner's review of `regions.png`.

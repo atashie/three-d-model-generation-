@@ -312,6 +312,22 @@ uv run tdmg job set NAME colors.width_mm=60
    blur leaves the line's color along every color border, so the band covers the whole
    picture. This was measured: 27% of `roadie-thanksgiving`, plus a 5th filament.
    Pupils that join through a narrow gap are not lines; no setting keeps them apart yet.
+
+   **A drawn outline along every border, in a JPEG or a generated image** (a cartoon
+   with a dark line around each shape). `outlines: keep` misplaces it there. On
+   `roadie-holiday-ornament` (2026-12-01) every keep setting either left gaps (up to
+   2.3% of the drawn line) or bled (2.6–23.5% of the band), with lumps at joins, and the
+   owner rejected it: "Border lines should be smooth, as the are on teh original image".
+   - Check before showing: crops of source | plan at the thinnest lines (a hat, a small
+     ring), not only the whole picture. Measure missing and bleed with
+     `research/verification/2026-12-01-traced-outline/border_diff.py`.
+   - What works today: `colors.extract` set to the number of colors including the line,
+     and `colors.outline_color=none`. The line is then an ordinary color, smooth and in
+     place, but cleanup removes every part narrower than 0.4 mm (there: the hat and
+     pom-pom outlines).
+   - Planned: `colors.outlines=trace`, which traces the line from the image at the fine
+     scale and thickens every line evenly to the printable width
+     (`docs/plans/2026-12-01-traced-outline-design.md`). Not built yet.
 4. If the plan is not ready (more colors than allowed), the status says so. Ask the
    owner which colors to merge. Set what they choose and run again:
 
@@ -501,6 +517,12 @@ OK to commit.
   2. Measure the cause on the job's own files with a short script in the scratchpad.
      Show the owner side-by-side crops (source | today | prototype) and numbers, not
      descriptions.
+     **Iterate on the prototype yourself first.** Judge each version's crops by eye and
+     by a measure (for example missing and bleed), fix what you see, and show the owner
+     only a version you would accept. Emulate the steps the pipeline adds (the fine
+     grid, smoothing, cleanup), or rough edges will mislead you both. The owner, shown
+     two unreviewed prototypes on 2026-12-01: "These are all bad - run a few iterations
+     and review them yourself, the revert to me".
   3. Give two or three options with the trade-off of each, and ask the owner to choose.
      Keep the owner's own numbers when the evidence allows them (0.41 mm, not a "safer"
      0.5 mm). If a number does not work, show why with a measurement, and offer a way

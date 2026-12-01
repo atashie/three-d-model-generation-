@@ -1,0 +1,67 @@
+# A hanging hole for ornaments: design
+
+**Status:** the owner chose its form on 2026-12-01 (below). Not built yet. It is built
+after the traced outline (`docs/plans/2026-12-01-traced-outline-design.md`); the plan
+covers both.
+
+## The owner's words (2026-12-01)
+
+- The request, starting `roadie-holiday-ornament`: "Let's start work on a new project:
+  roadie-holiday-ornament. Start with the attached image, and let's work to turn it into a
+  3d printable object, but this time we'll additionally add a small \"hole\" to loop
+  string or an ornament hanger from".
+- Offered a loop tab above the balance point, a tab at the hat tip, or a hole through the
+  hat, the owner answered: "Hole through the hat place straight through the bird's
+  balance point so the ornament hangs level; this may not be the highest part of the hat".
+- Asked what it hangs from (string or wire hook, about 3 mm; or ribbon, about 5 mm):
+  "Ribbon".
+- Shown a 5 mm hole drawn on the traced plan, with and without a 0.5 mm outline ring:
+  "5 mm (Recommended)" and "Plain hole".
+
+## Measured on the job (60 mm, 0.03927 mm/px)
+
+- The balance point (the area centroid of the selection) is at source pixel (1106.6,
+  1050.6), in the empty space between the tail and the legs.
+- The vertical line through it crosses the model from y 297 to 812 px (20.2 mm: hat,
+  head and neck) and again lower down (legs).
+- The highest centre on that line where a 5 mm hole keeps `fdm.wall.min_thickness`
+  (0.9 mm) of plastic to the outer edge is y = 425 px, in the hat, 3.41 mm from the
+  edge. The hole takes most of the hat's red and cuts into the white band.
+
+## The design
+
+1. **Setting:** `colored_flat.hole_mm`, the hole's diameter in mm. Unset (the default)
+   means no hole, and records are byte-identical to today. The value must be finite and
+   at least `fdm.hole.min_diameter` (2.0 mm). There is no default diameter: the owner
+   gives the number (here 5). R2 only for now; R1 (the keychain loop, STATUS) can reuse
+   it later.
+2. **Where:** on the vertical line (image up) through the balance point, as high as the
+   hole fits.
+   - The balance point is the area centroid of the model's outline (the smoothed
+     silhouette tdmg builds). This assumes uniform thickness and density: every body is
+     the same plastic family, and the colored skin is only `color.skin.depth_mm` deep.
+   - The centre is the highest point on that line whose distance to the outline is at
+     least the radius plus `fdm.wall.min_thickness`. The hole's centre is then above the
+     balance point, so the ornament hangs level.
+   - If no point fits, the build stops and says so, naming the largest diameter that
+     would fit. It never moves the hole off the line.
+3. **Cut:** a round through-hole (polygonised with the build's usual segments, as
+   `tdmg.flat`'s buffers are) is removed from the outline before the bodies are built, so
+   every body (base and inlays) gets the same hole. It is cut after the colors are
+   placed, so no outline ring is drawn around it ("Plain hole"). The hole's own edge is
+   a wall of the model, at least 0.9 mm from the outer edge.
+4. **Records and preview:** `colored.json` records the diameter, the centre in mm and in
+   source pixels, the balance point, the clearance to the edge and the rules used.
+   `top.png` shows the hole. The status names it in the print instructions.
+5. **Checks:** the existing gate runs unchanged on the holed model (watertight,
+   partition, slices). The recorded clearance is checked against `fdm.wall.min_thickness`
+   and the diameter against `fdm.hole.min_diameter`.
+
+## Not covered, and untested
+
+- Holes print slightly undersized (`fdm.hole.min_diameter`'s summary); how much at 5 mm
+  on the A1 is untested.
+- How level it hangs is untested: the centroid ignores the small density differences
+  between filament colors.
+- A hole placed by a point the owner picks, a ring around the hole, and R1 holes: not
+  built until asked for.
