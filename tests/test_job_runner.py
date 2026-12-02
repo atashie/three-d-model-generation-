@@ -714,14 +714,15 @@ FULL = {
                    "colors.thin_lines=widen", "colors.line_width_mm=0.45",
                    "colors.gap_width_mm=0.3",
                    "colored_flat.thickness_mm=3", "colored_flat.width_mm=60",
-                   "colored_flat.printer=bambu-a1", "slice.timeout_s=90",
-                   "slice.skip_tree_check=true", "slice.face=up"],
+                   "colored_flat.printer=bambu-a1", "colored_flat.hole_mm=3",
+                   "slice.timeout_s=90", "slice.skip_tree_check=true", "slice.face=up"],
            "hand": [("select", "IMAGE", "--out", "H/select", "--alpha-min", "200"),
                     ("colors", "H/select", "--width-mm", "60", "--colors", "3", "--extract",
                      "5", "--edges", "furry", "--base", "0", "--outlines", "drop",
                      "--config", "CONFIG", "--out", "H/colors"),
                     ("flat", "H/select", "--colors", "H/colors", "--thickness-mm", "3",
-                     "--width-mm", "60", "--printer", "bambu-a1", "--out", "H/colored_flat"),
+                     "--width-mm", "60", "--printer", "bambu-a1", "--hole-mm", "3",
+                     "--out", "H/colored_flat"),
                     ("slice", "H/colored_flat", "--out", "H/slice", "--timeout-s", "90",
                      "--skip-tree-check", "--face", "up", "SLICERS")]},
 }
@@ -1076,3 +1077,37 @@ def test_the_colors_stage_writes_the_line_settings_into_its_config(tmp_path):
     assert rec["settings"]["sources"]["thin_lines"] == "config"
     assert rec["settings"]["sources"]["line_width_mm"] == "config"
     assert rec["settings"]["config_sha256"] == job_runner._sha(config)
+
+
+# --- hanging hole, Task 10: colored_flat.hole_mm -------------------------------------------
+
+def test_the_colored_flat_stage_passes_hole_mm(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(job_runner, "make_colored_flat",
+                        lambda sel, colors, out, **kw: calls.append((sel, colors, out, kw)))
+    p = {"thickness_mm": 3.0, "width_mm": 60.0, "printer": "bambu-a1", "hole_mm": 5.0}
+    inputs = {"select": tmp_path / "select", "colors": tmp_path / "colors"}
+    job_runner._run_colored_flat(tmp_path, {}, p, inputs, tmp_path / "out", None)
+    assert calls == [(tmp_path / "select", tmp_path / "colors", tmp_path / "out",
+                      {"thickness_mm": 3.0, "width_mm": 60.0, "printer": "bambu-a1",
+                       "hole_mm": 5.0})]
+
+
+@pytest.mark.parametrize(("assignment", "reason"), [
+    ("colored_flat.hole_mm=1.5", ("stages.colored_flat.hole_mm: colored_flat.hole_mm is "
+                                  "1.5 mm, below the 2 mm of rule fdm.hole.min_diameter")),
+    ("colored_flat.hole_mm=wide", "stages.colored_flat.hole_mm must be a number"),
+])
+def test_set_refuses_a_bad_hole(tmp_path, assignment, reason):
+    folder = _new(tmp_path, "ornament", colors=True)
+    before = (folder / "job.yaml").read_bytes()
+    result = _invoke("job", "set", "ornament", assignment, "--jobs-dir", folder.parent)
+    assert result.exit_code == 2
+    assert reason in _plain(result.output)
+    assert (folder / "job.yaml").read_bytes() == before
+
+
+def test_set_hole_mm(tmp_path):
+    folder = _new(tmp_path, "ornament", colors=True)
+    _set(folder, "colored_flat.hole_mm=5")
+    assert type(load_job(folder)["stages"]["colored_flat"]["hole_mm"]) is float

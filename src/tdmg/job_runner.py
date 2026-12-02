@@ -22,7 +22,8 @@ null parameter passed as "not given", never as a resolved default:
   bytes: its `settings.sources` says "flag" for the first five and "config" for the
   others that are set, and `settings.config_sha256` is the SHA-256 of colors_config's
   bytes (null without one);
-- colored_flat: make_colored_flat(select/, colors/, thickness_mm, width_mm, printer);
+- colored_flat: make_colored_flat(select/, colors/, thickness_mm, width_mm, printer,
+  hole_mm);
 - slice: make_slice on flat/ (R1), or make_color_slice on colored_flat/ (R2, face auto
   when null), with timeout_s, check_tree = not skip_tree_check, and the slicer folders.
 
@@ -271,7 +272,7 @@ def _run_colors(folder, job, p, inputs, out, machine) -> dict:
 def _run_colored_flat(folder, job, p, inputs, out, machine) -> dict:
     return make_colored_flat(inputs["select"], inputs["colors"], out,
                              thickness_mm=p["thickness_mm"], width_mm=p["width_mm"],
-                             printer=p["printer"])
+                             printer=p["printer"], hole_mm=p["hole_mm"])
 
 
 def _run_slice(folder, job, p, inputs, out, machine) -> dict:

@@ -197,6 +197,8 @@ def test_checks_that_need_no_plan_come_before_verify_colors(plan, tmp_path):
         make_colored_flat(sel, tampered, tmp_path / "a", thickness_mm=SKIN)
     with pytest.raises(ColoredFlatError, match="--smooth-px cannot be used"):
         make_colored_flat(sel, tampered, tmp_path / "a", thickness_mm=3.0, smooth_px=1)
+    with pytest.raises(ColoredFlatError, match="fdm.hole.min_diameter"):
+        make_colored_flat(sel, tampered, tmp_path / "a", thickness_mm=3.0, hole_mm=1.0)
     out = tmp_path / "busy"
     out.mkdir()
     (out / "x.txt").write_text("mine")
@@ -479,6 +481,8 @@ def test_cli_writes_and_reports(plan, made, tmp_path):
     (["--smooth-px", "2.5"], "error: --smooth-px cannot be used with --colors"),
     (["--width-mm", "59"], "error: width_mm 59.0 differs from the plan's width_mm 60.0"),
     (["--printer", "x"], "error: printer 'x' differs from the plan's printer"),
+    (["--hole-mm", "1"], ("error: colored_flat.hole_mm is 1 mm, below the 2 mm of rule "
+                          "fdm.hole.min_diameter")),
 ])
 def test_cli_refusals_exit_2(plan, tmp_path, extra, message):
     sel, colors, _ = plan
@@ -486,6 +490,24 @@ def test_cli_refusals_exit_2(plan, tmp_path, extra, message):
     assert r.exit_code == 2, r.output
     assert _plain(r.stderr).startswith(message)
     assert "Traceback" not in r.output and not (tmp_path / "out").exists()
+
+
+def test_cli_hole_mm_needs_colors(plan, tmp_path):
+    sel = plan[0]
+    r = runner.invoke(app, ["flat", str(sel), "--width-mm", "60", "--thickness-mm", "3",
+                            "--out", str(tmp_path / "o"), "--hole-mm", "5"])
+    assert r.exit_code == 2 and "--hole-mm needs --colors" in _plain(r.output)
+    assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize("bad", [1.0, 0.0, -5.0, float("nan"), True, "5"])
+def test_a_hole_below_the_rule_is_refused_before_writing(plan, tmp_path, bad):
+    # Hanging hole, Task 10: hole_mm is checked (tdmg.hanging_hole.check_hole_mm) before
+    # anything is written; the hole itself is built in Task 11.
+    sel, colors, _ = plan
+    with pytest.raises(ColoredFlatError, match="colored_flat.hole_mm"):
+        make_colored_flat(sel, colors, tmp_path / "o", thickness_mm=3.0, hole_mm=bad)
+    assert not (tmp_path / "o").exists()
 
 
 def test_cli_exits_1_when_a_check_fails_but_still_writes(plan, tmp_path, monkeypatch):

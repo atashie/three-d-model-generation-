@@ -365,7 +365,8 @@ REAL_PARAMS = [("select", "tolerance"), ("colors", "width_mm"),
                ("colors", "outline_width_mm"), ("colors", "line_width_mm"),
                ("colors", "gap_width_mm"),
                ("colored_flat", "thickness_mm"),
-               ("colored_flat", "width_mm"), ("slice", "timeout_s")]
+               ("colored_flat", "width_mm"), ("colored_flat", "hole_mm"),
+               ("slice", "timeout_s")]
 
 
 @pytest.mark.parametrize(("stage", "key"), REAL_PARAMS)
@@ -874,7 +875,8 @@ def test_select_parameters_are_tdmg_selects_options():
 
 
 def test_flat_parameters_are_tdmg_flats_options():
-    cli_opts = _defaults(cli.flat, skip=("ctx", "selection", "out", "colors_dir"))
+    # --hole-mm is for --colors only: colored_flat.hole_mm (hanging hole, Task 10).
+    cli_opts = _defaults(cli.flat, skip=("ctx", "selection", "out", "colors_dir", "hole_mm"))
     assert set(STAGE_FIELDS["flat"]) == set(cli_opts)
     stages = default_stages("R1")["flat"]
     for key, default in cli_opts.items():
@@ -1062,6 +1064,8 @@ def test_the_library_job_yaml_still_loads():
     colors = parse_job(data)["stages"]["colors"]
     assert colors["thin_lines"] is None and colors["line_width_mm"] is None
     assert colors["gap_width_mm"] is None
+    flat = parse_job(data)["stages"]["colored_flat"]       # hanging hole, Task 10
+    assert b" hole_mm:" not in data and flat["hole_mm"] is None
 
 
 @pytest.mark.parametrize(("key", "value", "match"), [
@@ -1087,3 +1091,38 @@ def test_only_the_added_colors_keys_may_be_missing(base):
 
 def test_colors_outlines_trace_is_a_valid_job_value(base):
     validate_job(_set(base, "stages.colors.outlines", "trace"))
+
+
+# --- hanging hole, Task 10: colored_flat.hole_mm, added after jobs were written ------------
+
+def test_colored_flat_has_the_hole_setting(tmp_path, base):
+    assert base["stages"]["colored_flat"]["hole_mm"] is None
+    assert STAGE_FIELDS["colored_flat"]["hole_mm"].real
+    validate_job(_set(base, "stages.colored_flat.hole_mm", 5.0))
+    job = validate_job(_set(base, "stages.colored_flat.hole_mm", 5))
+    assert type(job["stages"]["colored_flat"]["hole_mm"]) is float
+    with pytest.raises(JobError, match="stages.colored_flat.hole_mm must be a number"):
+        validate_job(_set(base, "stages.colored_flat.hole_mm", "5"))
+    # The rule minimum is a stage limit (Field.limit): it runs where a value is set
+    # (save_job, new_job), not on every read, as the other stage limits.
+    folder = _jobs(tmp_path) / "r"
+    data = (folder / JOB_FILE).read_bytes()
+    for bad in (1.5, 0.0, -5.0):
+        with pytest.raises(JobError, match=r"stages\.colored_flat\.hole_mm: .*"
+                                           r"fdm\.hole\.min_diameter"):
+            save_job(folder, _set(base, "stages.colored_flat.hole_mm", bad))
+    assert (folder / JOB_FILE).read_bytes() == data
+    assert save_job(folder, _set(base, "stages.colored_flat.hole_mm", 2.0))["revision"] == 2
+
+
+def test_a_job_written_before_the_hole_setting_still_loads(base):
+    old = dump_job(base).decode()
+    line = "    hole_mm: null\n"
+    assert old.count(line) == 1
+    job = parse_job(old.replace(line, "").encode())
+    assert job == base and dump_job(job) == dump_job(base)
+
+
+def test_only_the_added_colored_flat_key_may_be_missing(base):
+    with pytest.raises(JobError, match="missing key 'thickness_mm'"):
+        validate_job(_drop(base, "stages.colored_flat.thickness_mm"))

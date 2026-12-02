@@ -99,8 +99,10 @@ from tdmg.colored_flat import _number as colored_flat_size
 from tdmg.colors import check_width_mm as colors_width
 from tdmg.flat import _require_positive as flat_size
 from tdmg.flat import _smooth_value as flat_smooth
+from tdmg.hanging_hole import check_hole_mm
 from tdmg.recipes import CLASSES, recipe, resolve
 from tdmg.records import RecordError, replace_file, write_outputs
+from tdmg.rules import load_rules
 from tdmg.selection import SelectionError, load_image, load_mask
 
 SCHEMA = "tdmg.job/2"
@@ -347,12 +349,20 @@ def _named(check, name: str):
     return lambda v: check(name, v)
 
 
+def _hole_limit(v) -> None:
+    """colored_flat.hole_mm's stage check: tdmg.hanging_hole.check_hole_mm against the
+    registry's fdm.hole.min_diameter. Its HoleError is a ValueError, which check_limits
+    turns into a JobError naming the parameter."""
+    check_hole_mm(v, load_rules())
+
+
 # Each stage's parameters, named as the stage command's options (CLI snake_case; for
 # colors, tdmg.color_config.KEYS), with the command's default when it is not None. A
 # parameter whose default is None is written as null (not given). Not listed: options that
 # hold machine paths (--slicer-dir, --prusaslicer-dir, --out and the input folders, which
-# the job runner supplies), --config (colors' file keys are parameters here) and flat's
-# --smooth-px under --colors (the stage refuses any value).
+# the job runner supplies), --config (colors' file keys are parameters here), flat's
+# --smooth-px under --colors (the stage refuses any value) and flat's --hole-mm without
+# --colors (refused; it is colored_flat.hole_mm).
 REAL_COLOR_KEYS = ("outline_width_mm", "line_width_mm",   # tdmg.color_config's float keys
                    "gap_width_mm")
 STAGE_FIELDS: dict[str, dict[str, Field]] = {
@@ -379,6 +389,7 @@ STAGE_FIELDS: dict[str, dict[str, Field]] = {
                               limit=_named(colored_flat_size, "thickness_mm")),
         "width_mm": _real(limit=_named(colored_flat_size, "width_mm")),
         "printer": Field(_text),
+        "hole_mm": _real(limit=_hole_limit),
     },
     "slice": {                                    # tdmg slice
         "timeout_s": _real(),
@@ -387,11 +398,13 @@ STAGE_FIELDS: dict[str, dict[str, Field]] = {
     },
 }
 # Parameters added after jobs were written (docs/plans/2026-11-19-widen-lines.md, Task 2;
-# gap_width_mm: docs/plans/2026-11-23-gap-lines.md, Task 1).
+# gap_width_mm: docs/plans/2026-11-23-gap-lines.md, Task 1; hole_mm:
+# docs/plans/2026-12-01-traced-outline-and-hole.md, Task 10).
 # A job.yaml from before them (as prints/roadie-drop's) lacks them; each reads as null (not
-# given, the command's default: thin_lines remove), and dump_job then writes it. Every
-# other parameter must be present.
-ADDED_FIELDS = {"colors": ("thin_lines", "line_width_mm", "gap_width_mm")}
+# given, the command's default: thin_lines remove, no hole), and dump_job then writes it.
+# Every other parameter must be present.
+ADDED_FIELDS = {"colors": ("thin_lines", "line_width_mm", "gap_width_mm"),
+                "colored_flat": ("hole_mm",)}
 # tdmg slice refuses --face for a single-color folder, so a single-color recipe's slice
 # stage has no face. A recipe is multicolor when it has a colors stage.
 SINGLE_COLOR_SLICE_SKIPS = ("face",)

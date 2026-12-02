@@ -303,6 +303,11 @@ def flat(
         "--colors", exists=True, file_okay=False, metavar="COLORS_DIR",
         help="A tdmg colors output folder (a ready plan of this selection): make "
              "the colored AMS and glue bodies instead.")] = None,
+    hole_mm: Annotated[float | None, typer.Option(
+        "--hole-mm", help="With --colors only: a round through-hole of this diameter (mm) "
+                          "for hanging, on the vertical through the balance point, as high "
+                          "as it fits with fdm.wall.min_thickness to the edge; at least "
+                          "fdm.hole.min_diameter. No default.")] = None,
 ) -> None:
     """Make a flat solid from a selection: write model.stl, outline.png and flat.json.
 
@@ -328,8 +333,11 @@ def flat(
     # 80-column terminal does not wrap it (tests/test_cli.py checks this).
     if colors_dir is not None:
         _colored_flat(selection, colors_dir, out, thickness_mm=thickness_mm,
-                      width_mm=width_mm, printer=printer, smooth_px=smooth_px)
+                      width_mm=width_mm, printer=printer, smooth_px=smooth_px,
+                      hole_mm=hole_mm)
         return
+    if hole_mm is not None:
+        ctx.fail("--hole-mm needs --colors")
     if width_mm is None:
         # Required without --colors: the same usage error (exit 2) and text that a
         # required option gives.

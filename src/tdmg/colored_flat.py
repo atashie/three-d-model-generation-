@@ -129,6 +129,7 @@ from tdmg.flat import (
     slicer_check,
     thin_region_check,
 )
+from tdmg.hanging_hole import HoleError, check_hole_mm
 from tdmg.profiles import load_printer
 from tdmg.records import (
     RecordError,
@@ -612,7 +613,7 @@ def colored_environment() -> dict:
 
 
 def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width_mm=None,
-                      printer=None, smooth_px=None) -> dict:
+                      printer=None, smooth_px=None, hole_mm=None) -> dict:
     """Make the AMS and glue bodies, model.3mf and palette.json (the AMS bodies as one
     multicolor 3MF, built from exactly the gated meshes), top.png, parts.png and
     colored.json from a verified color plan and its selection. Returns the record as
@@ -632,17 +633,18 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
 
     Refused with FlatError before anything is written (ColoredFlatError, a FlatError,
     unless noted): any smooth_px (the reviewed preview drew the outline at
-    flat.smooth.sigma_px); thickness_mm not a number above color.skin.depth_mm; an out_dir
-    that check_output_dir refuses; a plan that verify_colors refuses (changed,
-    inconsistent, not ready, another selection, rule values that differ from the
-    registry); width_mm given and not exactly the plan's width_mm; printer given and not
-    the plan's printer; a printer with no multi-material unit; a selection that
-    tdmg.flat.read_flat_selection refuses and a silhouette that tdmg.flat.silhouette
-    refuses (plain FlatError); and a refusal of the geometry steps (ColorGeometryError,
-    ColorCheckError, SmoothingError, and under outlines trace TraceError). The checks
-    that need no plan come first; the printer's palette cap needs the plan's printer, so
-    it comes after verify_colors. An I/O failure while writing can leave a folder without
-    colored.json, which must not be used.
+    flat.smooth.sigma_px); thickness_mm not a number above color.skin.depth_mm; hole_mm
+    given and refused by tdmg.hanging_hole.check_hole_mm (not a finite number, or below
+    fdm.hole.min_diameter); an out_dir that check_output_dir refuses; a plan that
+    verify_colors refuses (changed, inconsistent, not ready, another selection, rule
+    values that differ from the registry); width_mm given and not exactly the plan's
+    width_mm; printer given and not the plan's printer; a printer with no multi-material
+    unit; a selection that tdmg.flat.read_flat_selection refuses and a silhouette that
+    tdmg.flat.silhouette refuses (plain FlatError); and a refusal of the geometry steps
+    (ColorGeometryError, ColorCheckError, SmoothingError, and under outlines trace
+    TraceError). The checks that need no plan come first; the printer's palette cap needs
+    the plan's printer, so it comes after verify_colors. An I/O failure while writing can
+    leave a folder without colored.json, which must not be used.
 
     colorflat_id is the SHA-256 of colorflat_identity: the algorithm, the plan's
     colors_id, the selection's id and mask hash, and the params (width, thickness,
@@ -663,6 +665,14 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         raise ColoredFlatError(
             f"thickness_mm ({thickness:g}) must be above the skin depth {skin:g} mm (rule "
             f"{SKIN_RULE}), so that there is base material under every inlay")
+    if hole_mm is not None:
+        # The setting colored_flat.hole_mm (docs/plans/2026-12-01-traced-outline-and-hole.md,
+        # Task 10): checked here, before anything is written. The hole is built in Task 11;
+        # until then a valid hole_mm is accepted and does not change the build.
+        try:
+            check_hole_mm(hole_mm, rules)
+        except HoleError as e:
+            raise ColoredFlatError(str(e)) from None
     try:
         create_folder = check_output_dir(out_dir)
     except RecordError as e:
