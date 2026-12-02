@@ -101,7 +101,12 @@ import trimesh
 from tdmg import __version__
 from tdmg import slicing as _slicing  # its slicer_command and prusa_command, by module
 from tdmg.checks import CheckResult, merge_exact
-from tdmg.color_checks import export_3mf_check, orca_input_check
+from tdmg.color_checks import (
+    ColorCheckError,
+    export_3mf_check,
+    mesh_section,
+    orca_input_check,
+)
 from tdmg.color_gcode import (
     COLOR_CHANGES,
     COLOR_TIME,
@@ -151,7 +156,7 @@ from tdmg.portability import (
     run_portability,
     size_tolerance_mm,
 )
-from tdmg.printed import CONNECTIVITY, COVERAGE, model_section
+from tdmg.printed import CONNECTIVITY, COVERAGE
 from tdmg.records import (
     RecordError,
     canonical_json,
@@ -968,11 +973,17 @@ def _skin(record: dict) -> tuple[float, float]:
 
 def _open_skin(record: dict, shells: list[Shell]):
     """(open, full, skin): the top skin no body fills (open_skin_area) as a geometry, with
-    the model's outline and the skin's union of sections it is the difference of."""
+    the model's outline and the skin's union of sections it is the difference of. The
+    sections are tdmg.color_checks.mesh_section's (open_skin_area says why); its
+    ColorCheckError is a SlicerError here."""
     t, d = _skin(record)
     meshes = [_shell_mesh(s) for s in shells]
-    full = model_section(meshes[0], (t - d) / 2)
-    skin = shapely.union_all([model_section(m, t - d / 2) for m in meshes])
+    try:
+        full = mesh_section(meshes[0], (t - d) / 2)
+        skin = shapely.union_all([mesh_section(m, t - d / 2) for m in meshes])
+    except ColorCheckError as e:
+        raise SlicerError(f"{COLORED_RECORD}: the bodies' top skin cannot be measured: "
+                          f"{e}") from e
     return shapely.difference(full, skin), full, skin
 
 
@@ -985,7 +996,19 @@ def open_skin_area(record: dict, shells: list[Shell]) -> tuple[float, float]:
     T - d / 2. Their difference is the grooves (thin_lines gap); for any other plan the
     bodies fill the skin, and it is zero up to float64 overlay rounding: bound = the two
     outlines' perimeters x tdmg.color_geometry.vertex_dist (ULPS x eps x the largest
-    coordinate), the derived tolerance F4.color_partition uses. The bodies are bound by
+    coordinate), the derived tolerance F4.color_partition uses.
+
+    The sections are exact (tdmg.color_checks.mesh_section, as F2.export_matches_geometry
+    reads them): each crossing point is computed once per edge, so bodies that share a
+    vertex get the same point bit for bit, and nothing is merged. trimesh's Mesh.section
+    (tdmg.printed.model_section) is not used: it merges segment ends that round to the same
+    5 decimals (trimesh 5.2.0, tol_path.merge 1e-5 mm), coarser than the storage grid
+    (2^-18 mm on a 60 mm model), so two cell vertices one grid step apart became one point,
+    kept differently in each body's section, and opened slivers no body leaves open
+    (roadie-holiday-ornament, 2026-12-02: 6.87e-08 mm^2 against a bound of 4.1e-11;
+    tests/test_open_skin_section.py). mesh_section refuses a triangle that crosses the
+    plane on one edge only; at these mid-slab heights no vertex lies on the plane. The
+    bodies are bound by
     their STL hashes and F2.export_3mf_matches_bodies, and T and d by colorflat_id, so
     a colored.json whose lines block was removed or emptied cannot hide its grooves."""
     open_, full, skin = _open_skin(record, shells)

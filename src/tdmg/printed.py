@@ -827,9 +827,15 @@ def load_mesh(stl: bytes | trimesh.Trimesh) -> trimesh.Trimesh:
 def model_section(model: bytes | trimesh.Trimesh, z: float):
     """The model's cross-section at height z, in model x/y (empty if the plane misses it).
 
-    Trimesh.section joins the cut segments into closed rings; it merges their ends within
-    trimesh.tol.merge (1e-8), because the same cut point computed from two triangles can
-    differ in the last bits. shapely.build_area then makes the area those rings enclose,
+    Trimesh.section joins the cut segments into closed rings. It merges their ends by
+    rounding them to tol_path.merge_digits decimals (trimesh 5.2.0: lines_to_path,
+    tol_path.merge 1e-5 mm, so 5 decimals), not within trimesh.tol.merge (1e-8): this
+    absorbs the last-bit differences of a cut point computed from two triangles, but it
+    also joins distinct points that round alike, such as two vertices one storage grid
+    step (2^-18 mm on a 60 mm model) apart, so a ring can move by up to about 1e-5 mm.
+    tdmg.color_slicing.open_skin_area, whose bound is float64 rounding, uses the exact
+    tdmg.color_checks.mesh_section instead (2026-12-02, roadie-holiday-ornament).
+    shapely.build_area then makes the area those rings enclose,
     nested rings alternating between solid and hole. (Path2D.polygons_full would need the
     optional rtree package.)
     """
