@@ -88,6 +88,19 @@ Each item was found by reading the code against the designs. Items marked **(own
 - 3-7, 9-12: confirmed as written.
 - 8: asked when the owner gives the thickness (Task 15).
 
+**Changed while building Task 9 (2026-12-02):** question 11's negative buffer is not
+conservative. GEOS rounds its fillet step to the nearest whole number of segments, so one
+chord can span up to 1.5 x pi/16 and E came within 3.411 mm of a notch tip where 3.412 mm
+was needed (41 of 150 notch shapes raised the bug guard; found by the Task 9 review).
+`place_hole` instead computes the valid centres on the vertical exactly: for every
+boundary segment, the part of the line within `needed` of it is one interval in closed
+form; the centre is the top of the highest gap inside S. It is the true highest point
+(on the job, 1.55 px higher than the buffer gave). The margin is also one grid snap more
+than the method text below: `needed = R + wall + 2 x snap + vd`, as
+`calibration_strip` checks. The same chord argument backs `tdmg.color_slicing`'s groove
+reach (color_slicing.py:843-846): it can make the reach up to about 0.6% too small (a
+false refusal at a sharp bend, never a missed groove); open, in STATUS.
+
 ---
 
 ### Task 0: baseline
