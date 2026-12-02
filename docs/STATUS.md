@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-02 (`outlines: trace` and `colored_flat.hole_mm` built and reviewed, Tasks 1-13 of `docs/plans/2026-12-01-traced-outline-and-hole.md`, not yet pushed; Codex review and the `roadie-holiday-ornament` rerun next).
+**Last updated:** 2026-12-02 (`outlines: trace` and `colored_flat.hole_mm` built, reviewed and pushed, Tasks 1-14 of `docs/plans/2026-12-01-traced-outline-and-hole.md`, with three Codex rounds (`research/reviews/2026-12-01-traced-outline-and-hole/`); the `roadie-holiday-ornament` rerun with the owner is next).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -285,8 +285,8 @@ has been measured with calipers, and strength is not judged.
       "untested in print" for widen.
     - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
 
-11. **`roadie-holiday-ornament`: both features built (2026-12-02), not yet pushed; Codex
-    review, then the rerun with the owner, are next.** A Christmas-ornament
+11. **`roadie-holiday-ornament`: both features built, Codex-reviewed and pushed
+    (2026-12-02); the rerun with the owner is next.** A Christmas-ornament
     Roadie (R2, 60 mm, the same width as the other Roadies; thickness not set). Source: a
     generated JPEG (generator "gemini"), Roadie in a Santa hat on a brown disc; the owner
     wants "only the bird.", the outline black, and "a small \"hole\" to loop string or an
@@ -296,7 +296,8 @@ has been measured with calipers, and strength is not judged.
       the owner rejected for missing and bleeding borders.
     - **Traced outline:** design `docs/plans/2026-12-01-traced-outline-design.md`
       (`colors.outlines: trace`: the line traced from the image on the fine map,
-      thickened evenly to 0.5 mm, then cleaned up), evidence
+      grown evenly so that a line at the 5th percentile of its width reaches 0.5 mm,
+      then cleaned up), evidence
       `research/verification/2026-12-01-traced-outline/`. The owner approved the
       prototype's look and the design ("Yes, build it (Recommended)").
     - **Hanging hole:** design `docs/plans/2026-12-01-hanging-hole-design.md`
@@ -316,7 +317,10 @@ has been measured with calipers, and strength is not judged.
       missing) and the 3 mm model with a 5 mm hole builds; both hole checks PASS, 0.91 mm
       of plastic to the edge. Colors stage about 2 min, model build about 4.5 min, peak
       about 3 GB.
-    - **Next:** Task 14 (Codex review), push, then Task 15 with the owner: set
+    - **Codex review** (Task 14, three rounds): 8 findings, 2 Medium (the hole block and
+      the hole checks' statuses were not validated against the identity), all fixed with
+      failing tests first; `research/reviews/2026-12-01-traced-outline-and-hole/`.
+    - **Next:** Task 15 with the owner: set
       `outlines: trace` and `extract: 4`, confirm the colors, ask the thickness (the
       hole check needs 2-6 mm), set `colored_flat.hole_mm=5`, build and slice.
     - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is

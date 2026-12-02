@@ -1,0 +1,9 @@
+You are doing an independent, critical and adversarial review of one fix in this repository. Do not modify files. You may run read-only commands and tests (say which).
+
+Read CLAUDE.md and, in research/reviews/2026-12-01-traced-outline-and-hole/, your round 2 review codex-review-traced-outline-and-hole-fixes.txt and its prompt prompt-traced-outline-and-hole-fixes.md.
+
+The fix is UNCOMMITTED on top of 061f368 (`git diff 061f368` holds the round 1 and round 2 fixes; this round reviews the round 2 ones). For your Medium finding (hole-check statuses that contradict their evidence): a new `hole_check_status()` in src/tdmg/colored_flat.py decides each hole check's status (no measurement: FAIL; F2.hole_diameter at a thickness outside `fdm.hole.min_diameter`'s depth conditions: UNKNOWN; otherwise PASS when the measurement meets the threshold); `hole_checks` uses it, and `tdmg.color_slicing._check_hole` requires `measured` to be finite or null (null exactly when the note says the hole is not in the model, for both checks or neither) and recomputes each status with the same function from the identity's thickness. Your Low finding (the design's minimum-width claim) was fixed in docs/plans/2026-12-01-traced-outline-design.md items 1 and Testing.
+
+Look for: a valid `make_colored_flat` record that is now refused (any thickness, including exactly 2 and 6 mm and values between grid steps; any diameter); a contradictory status that still passes; the depth range read from today's rules instead of the identity, and whether that matters; any byte change to outputs with or without a hole; tests that cannot fail; docs still claiming a minimum line width.
+
+Only report real, concrete defects with a reproduction or precise reasoning: severity High/Medium/Low, file:line, failure scenario, suggested change. If you find none of High or Medium severity, say so plainly. End with the most important remaining change, if any.

@@ -698,7 +698,9 @@ before.
   (the centre's distance to the edge that was required), `clearance_mm` (measured: the
   plastic between the hole's edge and the model's edge), the two rules' values, `line`
   and `notes`. `identity.params.hole` holds the diameter, the segments and the two rule
-  values, so the hole is part of `colorflat_id`.
+  values, with `fdm.hole.min_diameter`'s depth conditions (`hole_depth_min_mm`,
+  `hole_depth_max_mm`) beside its value, so the hole is part of `colorflat_id` and the
+  record is judged by the bounds it was built with.
 - **Preview and status:** `top.png` shows the hole as background (the grey checker) and
   adds a legend row: "hanging hole: D mm through, centre (x, y) mm, C mm of plastic to
   the edge (fdm.wall.min_thickness 0.9 mm)". `regions.png` shows no hole: the hole is cut
@@ -798,7 +800,11 @@ as an R1 part. It prints nothing.
 - a `required_checks` that is not the set `tdmg flat --colors` gives for the record's
   glue section and hanging hole; a `hole` block without `identity.params.hole`, or the
   reverse; a `hole` block with a missing, extra or invalid key, or whose diameter and
-  segments are not the identity's;
+  segments are not the identity's; a `hole` block that contradicts the identity's rule
+  values, the record's transform or its own placement (centre on the balance vertical
+  and above it, apothem, circumradius, `needed_mm` and `clearance_mm` by their
+  formulas); hole checks whose rule, threshold or status do not follow from their
+  measurement, the thickness and the recorded depth conditions;
 - any listed file (STL, `model.3mf`, `palette.json`, PNG) missing or changed since
   `tdmg flat --colors`;
 - AMS STLs that, read back as the gate reads them, do not match `model.3mf`;

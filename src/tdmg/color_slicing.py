@@ -13,8 +13,11 @@ tdmg.colorslice/1) last. It prints nothing.
    missing or unreadable, not schema tdmg.colorflat/1, not algorithm colorflat-3, its
    colorflat_id not the hash of its identity, its required_checks not the set
    tdmg.colored_flat.colored_required_checks gives for its glue section and hanging hole
-   (the hole block), a hole block without identity.params.hole or the reverse, a body row
-   or a check that is not valid;
+   (the hole block), a hole block without identity.params.hole or the reverse, a hole
+   block that contradicts its identity, its transform, its own placement or the hole
+   checks' thresholds (_check_hole; Codex review 2026-12-01,
+   research/reviews/2026-12-01-traced-outline-and-hole/, finding 1), a body row or a check that is
+   not valid;
    any output it lists missing (FileNotFoundError: "missing"), or with a SHA-256 that is not
    the record's (the STLs, model.3mf, palette.json, top.png and parts.png); a palette.json
    that does not describe the record's AMS shells; a lines block (thin_lines widen) made
@@ -118,10 +121,15 @@ from tdmg.colored_flat import (
 from tdmg.colored_flat import (
     CENTRE_LINES_METHOD,
     GLUE_ONLY_CHECKS,
+    HOLE_DEPTH_KEYS,
+    HOLE_DIAMETER_CHECK,
+    HOLE_NOT_IN_MODEL,
+    HOLE_WALL_CHECK,
     MODEL_3MF,
     PALETTE_NAME,
     colored_required_checks,
     colorflat_id,
+    hole_check_status,
 )
 from tdmg.colored_flat import RECORD_NAME as COLORED_RECORD
 from tdmg.colored_flat import RECORD_SCHEMA as COLORFLAT_SCHEMA
@@ -518,11 +526,62 @@ HOLE_BLOCK = {
 }
 
 
-def _check_hole(block, identity_hole, path: Path) -> None:
-    """colored.json's hole block: exactly HOLE_BLOCK's keys, each valid, and its
-    diameter_mm and segments those of identity.params.hole (hashed into colorflat_id).
-    SlicerError otherwise, so a malformed block is refused before anything is read from
-    it (tdmg.job_runner and tdmg.library read only blocks this has accepted)."""
+# Relative and absolute tolerance for comparing the hole block's recorded floats with the
+# same floats recomputed from its other values: numerical, not a threshold. It covers the
+# float64 rounding of the recomputation (about 1e-15 mm at model sizes) and vertex_dist,
+# which the record does not hold (4 eps x the largest |coordinate|: under 1e-12 mm for any
+# model under 1 m).
+HOLE_FLOAT_TOL = 1e-9
+
+
+def _close(a: float, b: float) -> bool:
+    return math.isclose(a, b, rel_tol=HOLE_FLOAT_TOL, abs_tol=HOLE_FLOAT_TOL)
+
+
+def _identity_rule(entry, rule: str, extra: frozenset = frozenset()):
+    """identity.params.hole's {"value": v, "rule": rule} entry's v (with exactly the keys
+    extra besides), or None."""
+    if (isinstance(entry, dict) and set(entry) == {"value", "rule"} | extra
+            and entry["rule"] == rule and _real(entry["value"])):
+        return entry["value"]
+    return None
+
+
+def _check_hole(record: dict, identity_hole, path: Path) -> None:
+    """colored.json's hole block: exactly HOLE_BLOCK's keys, each valid, and consistent
+    with the rest of the record. SlicerError otherwise, so a malformed or contradictory
+    block is refused before anything is read from it (tdmg.job_runner and tdmg.library
+    read only blocks this has accepted).
+
+    Consistent (Codex review 2026-12-01, research/reviews/2026-12-01-traced-outline-and-hole/,
+    finding 1), each as tdmg.hanging_hole.place_hole and tdmg.colored_flat.hole_record
+    make it:
+    - diameter_mm and segments are identity.params.hole's (hashed into colorflat_id), and
+      the block's rules are identity.params.hole's wall_mm and min_diameter_mm values;
+    - the centre is on the vertical through the balance point (the same x, exactly) and
+      above it;
+    - apothem_mm is at least diameter_mm / 2 and is d/2 + snap + vd; circumradius_mm is
+      apothem_mm / cos(pi / segments); needed_mm is circumradius_mm + wall + 2 snap + vd
+      (snap = snap_move_mm(identity.params.grid_mm); vd is not recorded and lies within
+      HOLE_FLOAT_TOL);
+    - clearance_mm is at least wall + 2 snap (place_hole's guarantee) and at most
+      needed_mm - apothem_mm: the centre is at exactly needed from the nearest edge (it is
+      the end of a forbidden interval, tdmg.hanging_hole._top), and the hole polygon holds
+      the circle of radius apothem_mm;
+    - centre_px and balance_point_px are the mm points through the record's transform
+      (x_px = x / s + x0_px, y_px = y1_px - y / s);
+    - assembly.ams holds F2.hole_diameter and F3.hole_wall once each, with the block's
+      rules as their rule ids and thresholds; each one's measured is a finite number, or
+      null with the note HOLE_NOT_IN_MODEL (then for both); and its status is the one
+      tdmg.colored_flat.hole_check_status gives for its measured, its threshold and
+      identity.params.thickness_mm under the depth conditions recorded in
+      identity.params.hole.min_diameter_mm (Codex review 2026-12-01, round 2, finding 1;
+      recorded, not today's rule: round 3, finding 1). Whether today's rules still give
+      those values is not judged here: tdmg job run makes a stage stale when the rules
+      change, and tdmg library verify rebuilds under today's rules.
+    The block is not compared with the meshes: colored.json does not record the gridded
+    silhouette, and the hole checks' measurements are the record's own."""
+    block = record.get("hole")
     if not isinstance(block, dict) or set(block) != set(HOLE_BLOCK):
         keys = sorted(block) if isinstance(block, dict) else block
         raise SlicerError(f"{path}: the hole block does not have the keys "
@@ -534,6 +593,94 @@ def _check_hole(block, identity_hole, path: Path) -> None:
             block[k] != identity_hole.get(k) for k in ("diameter_mm", "segments")):
         raise SlicerError(f"{path} is inconsistent: the hole block's diameter_mm and "
                           "segments are not identity.params.hole's")
+    wall = _identity_rule(identity_hole.get("wall_mm"), HOLE_WALL_RULE)
+    least_entry = identity_hole.get("min_diameter_mm")
+    least = _identity_rule(least_entry, HOLE_RULE, frozenset({"conditions"}))
+    if (wall is None or least is None or block["rules"][HOLE_WALL_RULE] != wall
+            or block["rules"][HOLE_RULE] != least):
+        raise SlicerError(f"{path} is inconsistent: the hole block's rules are not "
+                          "identity.params.hole's wall_mm and min_diameter_mm")
+    conditions = least_entry["conditions"]
+    if not (isinstance(conditions, dict) and set(conditions) == set(HOLE_DEPTH_KEYS)
+            and all(_real(conditions[k]) for k in HOLE_DEPTH_KEYS)
+            and conditions[HOLE_DEPTH_KEYS[0]] <= conditions[HOLE_DEPTH_KEYS[1]]):
+        raise SlicerError(f"{path} is inconsistent: identity.params.hole.min_diameter_mm's "
+                          f"conditions are not {list(HOLE_DEPTH_KEYS)} as numbers, the "
+                          "first at most the second")
+    grid = record["identity"]["params"].get("grid_mm")
+    if not (_real(grid) and grid > 0):
+        raise SlicerError(f"{path} is inconsistent: identity.params.grid_mm is not a number "
+                          "above 0, so the hole block cannot be checked")
+    snap = snap_move_mm(grid)
+    d, n = block["diameter_mm"], block["segments"]
+    apothem, r = block["apothem_mm"], block["circumradius_mm"]
+    (cx, cy), (bx, by) = block["centre_mm"], block["balance_point_mm"]
+
+    def refuse(what: str):
+        raise SlicerError(f"{path} is inconsistent: the hole block's {what}")
+    if cx != bx:
+        refuse(f"centre_mm x {cx!r} is not on the vertical through the balance point "
+               f"(x = {bx!r})")
+    if not cy > by:
+        refuse(f"centre_mm y {cy!r} is not above the balance point (y = {by!r})")
+    if not apothem >= d / 2:
+        refuse(f"apothem_mm {apothem!r} is below diameter_mm / 2 ({d / 2!r})")
+    if not _close(apothem, d / 2 + snap):
+        refuse(f"apothem_mm {apothem!r} is not diameter_mm / 2 + snap ({d / 2 + snap!r})")
+    if not _close(r, apothem / math.cos(math.pi / n)):
+        refuse(f"circumradius_mm {r!r} is not apothem_mm / cos(pi / segments)")
+    if not _close(block["needed_mm"], r + wall + 2 * snap):
+        refuse(f"needed_mm {block['needed_mm']!r} is not circumradius_mm + wall + 2 snap "
+               f"({r + wall + 2 * snap!r})")
+    if not block["clearance_mm"] >= wall + 2 * snap:
+        refuse(f"clearance_mm {block['clearance_mm']!r} is below wall + 2 snap "
+               f"({wall + 2 * snap!r}), which the placement guarantees")
+    if not block["clearance_mm"] <= block["needed_mm"] - apothem + HOLE_FLOAT_TOL:
+        refuse(f"clearance_mm {block['clearance_mm']!r} is above needed_mm - apothem_mm "
+               f"({block['needed_mm'] - apothem!r}), the most a placed hole can have")
+    transform = record.get("transform")
+    keys = ("scale_mm_per_px", "x0_px", "y1_px")
+    if not (isinstance(transform, dict) and all(_real(transform.get(k)) for k in keys)
+            and transform["scale_mm_per_px"] > 0):
+        refuse("pixel points cannot be checked: the record has no valid transform")
+    s, x0, y1 = (transform[k] for k in keys)
+    for mm, px in (("centre_mm", "centre_px"), ("balance_point_mm", "balance_point_px")):
+        x, y = block[mm]
+        if not (_close(block[px][0], x / s + x0) and _close(block[px][1], y1 - y / s)):
+            refuse(f"{px} is not {mm} through the record's transform")
+    assembly = record.get("assembly")
+    ams = assembly.get("ams") if isinstance(assembly, dict) else None
+    ams = ams if isinstance(ams, list) else []
+    thickness = record["identity"]["params"].get("thickness_mm")
+    if not (_real(thickness) and thickness > 0):
+        raise SlicerError(f"{path} is inconsistent: identity.params.thickness_mm is not a "
+                          "number above 0, so the hole checks cannot be checked")
+    missing = []
+    for cid, rule in ((HOLE_DIAMETER_CHECK, HOLE_RULE), (HOLE_WALL_CHECK, HOLE_WALL_RULE)):
+        found = [c for c in ams if isinstance(c, dict) and c.get("id") == cid]
+        if (len(found) != 1 or found[0].get("rule") != rule
+                or found[0].get("threshold") != block["rules"][rule]):
+            refuse(f"rule {rule} is not the rule and threshold of the one {cid} in "
+                   "assembly.ams")
+        check = found[0]
+        measured, status = check.get("measured"), check.get("status")
+        where = f"{path} is inconsistent: assembly.ams {cid}"
+        if measured is not None and not _real(measured):
+            raise SlicerError(f"{where}'s measured {measured!r} is not a finite number "
+                              "or null")
+        expected = hole_check_status(cid, measured, block["rules"][rule], thickness,
+                                     conditions)
+        if status != expected:
+            raise SlicerError(f"{where} has status {status!r}, but its measured "
+                              f"{measured!r}, threshold {block['rules'][rule]!r} and the "
+                              f"thickness {thickness!r} mm give {expected!r}")
+        if (measured is None) != (check.get("note") == HOLE_NOT_IN_MODEL):
+            raise SlicerError(f"{where}'s note is {HOLE_NOT_IN_MODEL!r} exactly when it "
+                              "measured nothing, and here it is not")
+        missing.append(measured is None)
+    if missing[0] != missing[1]:
+        raise SlicerError(f"{path} is inconsistent: one hole check finds the hole and the "
+                          "other does not")
 
 
 def _row_facts(row: dict, path: Path) -> None:
@@ -606,7 +753,7 @@ def read_colored(colored_dir: Path) -> tuple[dict, bytes, dict[str, bytes]]:
         raise SlicerError(f"{path} is inconsistent: its hole block and identity.params.hole "
                           "disagree")
     if hole:
-        _check_hole(record["hole"], params["hole"], path)
+        _check_hole(record, params["hole"], path)
     bodies = record.get("bodies")
     if not isinstance(bodies, list) or not bodies:
         raise SlicerError(f"{path} has no body rows")

@@ -1,0 +1,33 @@
+Found **one Medium and one Low defect; no High defects**.
+
+1. **Medium — Hole-check results can still contradict their evidence.**  
+   [src/tdmg/color_slicing.py:635](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:635)
+
+   The new check validates each check’s identity and threshold, but not its status against the measurement or thickness.
+
+   **Reproduced using actual `make_colored_flat` builds held in memory:**
+   - Build at **1.5 mm thickness**, then change only `F2.hole_diameter.status` from `UNKNOWN` to `PASS`. `read_colored` accepts it, although the identity still records 1.5 mm and the check’s note explicitly says the rule does not apply.
+   - In a **3 mm build**, change `F3.hole_wall.measured` to **0.1**, retaining threshold **0.9** and status `PASS`. This also passes.
+
+   Neither edit changes the identity or output hashes. The slicing path inherits these statuses without recomputing them.
+
+   **Suggested change:** validate finite measurements and status/threshold consistency, and enforce the diameter rule’s depth conditions against recorded thickness. Share the decision logic with `hole_checks`; this requires no mesh comparison.
+
+2. **Low — The design still promises a minimum trace width.**  
+   [docs/plans/2026-12-01-traced-outline-design.md:63](C:/Users/arikt/documents/github/three-d-model-generation-/docs/plans/2026-12-01-traced-outline-design.md:63) calls W the “minimum printed line width”; [line 120](C:/Users/arikt/documents/github/three-d-model-generation-/docs/plans/2026-12-01-traced-outline-design.md:120) says every line is at least W after cleanup.
+
+   **Reproduced:** a synthetic trace with fifth-percentile width **0.40 mm**, target **0.50 mm**, and a short **0.35 mm** stroke receives **0.05 mm** growth per side. That stroke survives the **0.40 mm** cleanup at **0.45 mm**.
+
+   **Suggested change:** correct or explicitly supersede both claims with the percentile-based target description.
+
+Read-only verification performed:
+
+- `python -B -m pytest tests/test_hanging_hole.py tests/test_color_trace.py --noconftest -p no:cacheprovider --capture=sys -q`: **104 passed**.
+- Replayed all **20 new contradiction cases** and both output-guard tests without filesystem writes: passed.
+- Five complete in-memory builds at thicknesses **1.5, 2, 3, 6 and 7 mm**: accepted.
+- **100,000 segment probes**, **1,380 placement/validator cases**, and tangent-neighbour checks: no material geometry or tolerance defect found.
+- An existing no-hole/no-trace build passed record and output-hash validation.
+
+No files were modified. Full-suite, byte-comparison and real-slicer runs were not repeated.
+
+**Most important remaining change:** reject hole-check statuses that contradict the recorded measurements or thickness.

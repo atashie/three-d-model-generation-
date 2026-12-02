@@ -1369,8 +1369,13 @@ def test_the_hole_is_recorded_and_in_the_identity(holed, made):
     assert rec["identity"]["params"]["hole"]["diameter_mm"] == 5.0
     assert rec["identity"]["params"]["hole"]["wall_mm"] == {
         "value": RULES["fdm.wall.min_thickness"].default, "rule": "fdm.wall.min_thickness"}
+    # The rule's depth conditions are recorded with it (Codex review 2026-12-01, round 3,
+    # research/reviews/2026-12-01-traced-outline-and-hole/, finding 1).
+    cond = RULES["fdm.hole.min_diameter"].conditions
     assert rec["identity"]["params"]["hole"]["min_diameter_mm"] == {
-        "value": RULES["fdm.hole.min_diameter"].default, "rule": "fdm.hole.min_diameter"}
+        "value": RULES["fdm.hole.min_diameter"].default, "rule": "fdm.hole.min_diameter",
+        "conditions": {"hole_depth_min_mm": float(cond["hole_depth_min_mm"]),
+                       "hole_depth_max_mm": float(cond["hole_depth_max_mm"])}}
     assert "hole" not in made[0] and "hole" not in made[0]["identity"]["params"]
     assert rec["colorflat_id"] != made[0]["colorflat_id"]
     # The centre and the balance point in source pixels, by the record's transform.
@@ -1511,6 +1516,15 @@ def test_hole_diameter_is_unknown_outside_the_rules_depths(depth, status):
     checks = {c.id: c for c in cf.hole_checks(_ring_cells(3.0), _placement(), depth, RULES)}
     assert checks["F2.hole_diameter"].status == status
     assert checks["F3.hole_wall"].status == "PASS"
+
+
+def test_hole_checks_use_the_conditions_they_are_given():
+    # The conditions recorded in identity.params.hole decide, not today's rule.
+    cond = {"hole_depth_min_mm": 3.5, "hole_depth_max_mm": 6.0}
+    checks = {c.id: c for c in cf.hole_checks(_ring_cells(3.0), _placement(), 3.0, RULES,
+                                              conditions=cond)}
+    assert checks["F2.hole_diameter"].status == "UNKNOWN"
+    assert "3.5 to 6 mm" in checks["F2.hole_diameter"].note
 
 
 def test_a_hole_not_in_the_model_fails_both_checks():

@@ -1,0 +1,29 @@
+**No High or Medium defects found. Two Low defects remain.**
+
+1. **Low — Historical records depend on today’s depth conditions.**  
+   [src/tdmg/color_slicing.py:645](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:645)
+
+   **Reproduced:** build a valid 2 mm-thick model with a 5 mm hole; its diameter check is `PASS`. Change only the loaded rule’s minimum depth to 3 mm, in memory. `read_colored` now rejects the untouched record as inconsistent, expecting `UNKNOWN`.
+
+   Thickness and thresholds come from the identity, but the applicable depth range is not recorded there. This causes no refusal under today’s unchanged 2–6 mm range; it becomes a compatibility defect when those conditions change.
+
+   **Suggested change:** record the applicable depth bounds and validate historical statuses against them. Assess applicability under newer rules separately.
+
+2. **Low — The replacement documentation still promises a minimum width.**  
+   [docs/plans/2026-12-01-traced-outline-design.md:123](C:/Users/arikt/documents/github/three-d-model-generation-/docs/plans/2026-12-01-traced-outline-design.md:123)
+
+   “Every line part left after cleanup is wider than the opening” is false when no pixels survive opening: `trace_line` leaves the grown map unchanged.
+
+   **Reproduced:** an 80×80 alternating black/white stripe image, supersample 4, zero blur, scale 0.25 mm/px, target 0.41 mm and opening 0.40 mm. Cleanup retains zero seed pixels and changes zero pixels; 0.375 mm line runs remain.
+
+   **Suggested change:** remove the universal guarantee and explicitly document the no-surviving-pixels fallback.
+
+Read-only verification:
+
+- Hole/trace pytest suites: **104 passed**; six explicitly selected hole-check tests: **6 passed**. Used `python -B`, `--noconftest`, `-p no:cacheprovider`, `--capture=sys`.
+- **15 complete in-memory build cases accepted**, including exactly 2 and 6 mm, adjacent floating-point values, off-grid values, multiple diameters and no hole.
+- **195 generated files byte-identical** against the pre-round-2 producer logic.
+- **29 contradiction/invalid-measurement probes rejected**; both missing checks accepted. Bypassing status recomputation demonstrated that the regression check can fail.
+- An initial broader pytest selection included a temporary-file fixture; the read-only sandbox blocked its setup. No files were modified. Full-suite and real-slicer runs were not performed.
+
+**Most important remaining change:** bind historical status validation to recorded depth conditions.

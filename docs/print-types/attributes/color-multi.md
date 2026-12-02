@@ -32,7 +32,8 @@ clearance strip). Part 2, prints of owner plans, has begun.
   step 6.
 - `outlines: trace` (built 2026-12-01 to 2026-12-02): a drawn outline along every color
   border, in a JPEG or a generated image, is traced from the image on the fine map and
-  thickened evenly to a printable width. See Pipeline specifics, step 2.
+  grown evenly, so that a line at the 5th percentile of its width reaches
+  `outline_width_mm`; thinner parts stay thinner. See Pipeline specifics, step 2.
 - A hanging hole (`colored_flat.hole_mm`, built 2026-12-02): a round hole through the
   model, on the vertical through its balance point. See step 2, the bodies.
 
@@ -68,11 +69,13 @@ geometry. The steps, all deterministic:
    - `outlines: trace` gives the outline's pixels away as `drop` does, then traces the
      line from the image after smoothing (step 5), on the fine map: the cutout is blurred
      (`color.outline.trace_blur_px`) and upsampled, and each fine pixel inside the model
-     takes the nearest final color or the line color. The line is grown evenly on each
-     side, from w, its own width at the 5th percentile
-     (`color.outline.trace_width_percentile`), to at least `outline_width_mm` where it
-     was drawn that wide. Then every color is opened at `flat.sliver.opening_width` on
-     the fine map, so a color strip narrower than that between two lines becomes line.
+     takes the nearest final color or the line color. Every part of the line grows by
+     the same amount e on each side. e is set so that a line of width w, the traced
+     line's own width at the 5th percentile (`color.outline.trace_width_percentile`),
+     reaches `outline_width_mm` (e is 0 if w is already that wide). Parts drawn thinner
+     than w stay thinner than `outline_width_mm`. Then every color is opened at
+     `flat.sliver.opening_width` on the fine map: a line part still narrower than that
+     is removed, and a color strip narrower than that between two lines becomes line.
      The line color is a palette color: an existing final color with the core's color,
      or an entry added at the end with no pixel in `labels.png`. `trace` is refused with
      `thin_lines: widen` or `gap`, and when there is no outline family or no line to

@@ -213,6 +213,11 @@ def test_notches_place_or_refuse_cleanly(depth):
             centre = shapely.Point(h.centre_mm)
             assert s.boundary.distance(centre) >= h.needed_mm - 1e-12
             assert h.clearance_mm >= WALL + 2 * snap_move_mm(grid(s))
+            # The band tdmg.color_slicing._check_hole holds a hole block to: the centre is
+            # at exactly needed from the nearest edge, so the clearance is at most
+            # needed - apothem.
+            assert s.boundary.distance(centre) == pytest.approx(h.needed_mm, abs=1e-9)
+            assert h.clearance_mm <= h.needed_mm - h.apothem_mm + 1e-9
 
 
 def test_a_shallow_edge_keeps_the_full_height():
@@ -263,8 +268,9 @@ def _near_cases():
 def test_near_intervals_match_the_true_distance():
     # Each point (0, y) of a fine sample is compared with its true distance to the segment:
     # a point nearer than r must be inside the returned open interval, one farther than r
-    # outside it. Points within 1e-9 of r may fall either way (a tangent segment returns
-    # its closed span: the points at exactly r are then excluded, the safe side).
+    # outside it. Points within 1e-9 of r may fall either way (the sampled distance is a
+    # float). The points at exactly r are valid centres, so a segment that only touches
+    # the line gives no interval (test_a_tangent_piece_forbids_nothing).
     r, cases = _near_cases()
     ys = np.linspace(-12, 12, 4001)
     pts = shapely.points(np.zeros_like(ys), ys)
@@ -277,10 +283,39 @@ def test_near_intervals_match_the_true_distance():
         pred = (ys > iv[0, 0]) & (ys < iv[0, 1]) if len(iv) else np.zeros_like(ys, bool)
         assert not (pred & (d > r + 1e-9)).any(), c
         assert not (~pred & (d < r - 1e-9)).any(), c
-        if len(iv):   # the ends are at distance r (or the closed span of a tangent)
+        if len(iv):   # the ends are at distance r
             ends = shapely.distance(shapely.points([0.0, 0.0], iv[0]), geom)
             assert ends == pytest.approx([r, r], abs=1e-9), c
     assert not len(near_intervals(np.array([[r + 1e-6, 0, r + 1e-6, 9]]), 0.0, r))
+
+
+@pytest.mark.parametrize("segment", [
+    [3.4, 0, 3.4, 9],       # vertical, |w| = r: the whole span is at exactly r
+    [-3.4, 9, -3.4, 0],     # the same, the other side and direction
+    [3.4, 1, 3.4, 1],       # zero-length at |w| = r: one point at exactly r
+    [3.4, -4, 5.4, 6],      # starts on the circle of reach, leans away
+])
+def test_a_tangent_piece_forbids_nothing(segment):
+    # Codex review 2026-12-01, research/reviews/2026-12-01-traced-outline-and-hole/, finding 2: the
+    # forbidden set is distance < r (open), so a piece whose nearest point on the line is
+    # at exactly r forbids no point.
+    assert not len(near_intervals(np.array([segment], float), 0.0, 3.4))
+
+
+def test_a_centre_at_exactly_needed_from_a_tangent_side_is_placed():
+    # Codex review 2026-12-01, research/reviews/2026-12-01-traced-outline-and-hole/, finding 2, its
+    # reproduction: the box's half width is exactly needed for 5 mm, so both vertical
+    # sides are tangent to the reach of every centre on x = 0, and (0, 60 - needed) is at
+    # exactly needed from the top and from both sides.
+    # It was refused, naming 4.99 mm as the largest that fits.
+    r = 3.412104536187356
+    s = shapely.box(-r, 0, r, 60)
+    g = storage_grid_mm(60)
+    h = place_hole(s, 5.0, wall_mm=WALL, grid_mm=g, min_diameter_mm=MIN)
+    assert h.needed_mm == r          # the half width is exactly needed (no rounding)
+    assert h.centre_mm == (0.0, 60 - r)
+    assert h.clearance_mm >= WALL + 2 * snap_move_mm(g)
+    assert largest_fitting_diameter(s, wall_mm=WALL, grid_mm=g) >= 5.0
 
 
 @pytest.mark.parametrize("bad", [1.99, 0.0, -1.0, float("nan"), float("inf"), True, "5"])

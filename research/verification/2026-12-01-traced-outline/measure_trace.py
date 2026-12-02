@@ -107,12 +107,17 @@ def render(fine: np.ndarray, inside: np.ndarray, pal: np.ndarray, li: int) -> np
 
 
 def flat_child(selection: str, colors: str, out: str) -> None:
-    """make_colored_flat at 3.0 mm under cProfile: the main steps' cumulative times."""
+    """make_colored_flat at 3.0 mm under cProfile: the main steps' cumulative times.
+
+    out is checked here (outside_repo), so the guard holds whether the parent process or
+    a direct "_flat" call gives it (Codex review 2026-12-01,
+    research/reviews/2026-12-01-traced-outline-and-hole/, finding 3)."""
+    dest = outside_repo(Path(out))
     from tdmg.colored_flat import make_colored_flat
     prof = cProfile.Profile()
     t = time.perf_counter()
     prof.enable()
-    rec = make_colored_flat(selection, colors, out, thickness_mm=3.0)
+    rec = make_colored_flat(selection, colors, dest, thickness_mm=3.0)
     prof.disable()
     total = time.perf_counter() - t
     stats = pstats.Stats(prof).stats

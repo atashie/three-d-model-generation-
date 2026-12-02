@@ -321,9 +321,13 @@ uv run tdmg job set NAME colors.width_mm=60
    2.3% of the drawn line) or bled (2.6–23.5% of the band), with lumps at joins, and the
    owner rejected it: "Border lines should be smooth, as the are on teh original image".
    - **Offer `colors.outlines=trace`** for such an image, when the owner wants the line
-     printed. It traces the line from the image itself, at the fine scale, and thickens
-     every line evenly to at least `colors.outline_width_mm` (default 0.5 mm). Lines
-     stay smooth and in place. Built 2026-12-02
+     printed. It traces the line from the image itself, at the fine scale, and grows
+     every line by the same amount e on each side. e is set so that a line as wide as
+     the 5th percentile of the traced line's width reaches `colors.outline_width_mm`
+     (default 0.5 mm); e is 0 if that line is already as wide. Parts drawn thinner stay
+     thinner than `colors.outline_width_mm`, and the cleanup removes any part still
+     under the 0.4 mm opening (`flat.sliver.opening_width`). Lines stay smooth and in
+     place. Built 2026-12-02
      (`docs/plans/2026-12-01-traced-outline-design.md`).
    - Find the line's color number in `regions.png` (the extracted colors' list) and set
      `colors.outline_color` to it. Set `colors.extract` to the number of colors including

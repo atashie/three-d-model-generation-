@@ -1,0 +1,46 @@
+Found **one Medium and three Low defects; no High defects**.
+
+1. **Medium — Contradictory hole metadata passes slicing validation.**  
+   [src/tdmg/color_slicing.py:533](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:533) compares only diameter and segment count against `identity.params.hole`.
+
+   **Reproduced:** built a valid holed model entirely in memory, then independently edited its hole block to give:
+   - wall rule `10.0`, while the identity still says `0.9`;
+   - centre `[999, -100]`, off the balance vertical;
+   - apothem `0.01`;
+   - clearance `100.0`.
+
+   `read_colored` accepted every edit with the original identity, output hashes, and PASS hole checks unchanged. This permits mutually contradictory geometry and check evidence through the slicing input gate.
+
+   **Suggested change:** validate both rule values against the identity, enforce placement/radius/coordinate invariants, and cross-check geometric measurements against the built model.
+
+2. **Low — Exact tangency incorrectly excludes valid hole centres.**  
+   [src/tdmg/hanging_hole.py:238](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/hanging_hole.py:238) treats the interior of every closed capsule intersection as forbidden. For a vertical segment exactly `needed` away, its entire span is at equality and should remain admissible.
+
+   **Reproduced:** with `r = 3.412104536187356`, silhouette `box(-r, 0, r, 60)`, diameter `5`, wall `0.9`, and `grid_mm=storage_grid_mm(60)`, `(0, 60-r)` satisfies the required clearance and lies above the centroid. Nevertheless, `place_hole` refuses it and recommends **4.99 mm**.
+
+   **Suggested change:** compute intersections with the strict-distance forbidden set, handling tangent vertical capsules explicitly. Add a placement regression; the current interval test explicitly tolerates this exclusion.
+
+3. **Low — Research script’s internal command bypasses its repository-write guard.**  
+   [research/verification/2026-12-01-traced-outline/measure_trace.py:137](C:/Users/arikt/documents/github/three-d-model-generation-/research/verification/2026-12-01-traced-outline/measure_trace.py:137) dispatches `_flat` before calling `outside_repo`.
+
+   **Reproduced without writing:** invoking `main(["_flat", selection, colors, "jobs/roadie-holiday-ornament/review-output"])` reached `make_colored_flat` with that unchecked destination. I intercepted the build call. With valid inputs, this path can create outputs inside `jobs/`, contrary to the script’s guarantee.
+
+   **Suggested change:** validate the destination inside `flat_child`, covering both direct and parent-process invocation.
+
+4. **Low — The make-print skill promises an unsupported minimum line width.**  
+   [.claude/skills/make-print/SKILL.md:325](C:/Users/arikt/documents/github/three-d-model-generation-/.claude/skills/make-print/SKILL.md:325) says trace thickens “every line … to at least” `outline_width_mm`.
+
+   Growth uses one percentile-derived width, so thinner portions can survive cleanup while remaining below the target. The plan’s question 4 explicitly rejects this guarantee.
+
+   **Suggested change:** describe uniform growth based on the fifth-percentile width, and distinguish the target width from the cleanup opening.
+
+Read-only verification performed:
+
+- Pure trace/hole pytest suites, using `python -B`, `--noconftest`, `-p no:cacheprovider`, and `--capture=sys`: **99 passed**.
+- Baseline comparison workload with source archives and outputs held in memory: **213 files, zero byte differences** against `c7c72b2`.
+- Synthetic appended-palette trace: preview/build fine maps matched exactly. Deleted trace, consistent growth edits, and percentile edits were rejected.
+- In-memory hole tamper and tangency probes described above.
+
+No files were modified. Full-size profiling and real slicers were not rerun.
+
+**Most important remaining change:** strengthen hole-block validation so slicing rejects evidence that contradicts the identity and built geometry.

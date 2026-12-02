@@ -176,18 +176,22 @@ def _sizes(f: _Frame, d: float) -> tuple[float, float, float]:
 
 
 def near_intervals(segments: np.ndarray, bx: float, r: float) -> np.ndarray:
-    """For each segment, the y interval of the points (bx, y) within distance r of it, as
-    (lo, hi) rows; segments that do not reach the line are left out.
+    """For each segment, the open y interval (lo, hi) of the points (bx, y) at distance
+    less than r from it, as rows; segments with no such point are left out.
 
-    The points within r of a segment form a capsule: a disc of radius r at each end and
-    the band |cross| <= r over the segment's length. The capsule is convex, so the line
-    meets it in one closed interval, the hull of the three pieces' intervals, each in
-    closed form:
-    - a disc at (px, py): py -/+ sqrt(r^2 - (bx - px)^2), when |bx - px| <= r;
+    The points at distance less than r from a segment form an open capsule: an open disc
+    of radius r at each end and the band |cross| < r over the segment's length. It is
+    convex and open, so the line meets it in one open interval, the hull of the three
+    pieces' intervals, each in closed form:
+    - a disc at (px, py): py -/+ sqrt(r^2 - (bx - px)^2), when |bx - px| < r;
     - the band, with u = (ux, uy) the unit direction and w = bx - x0: the projection
-      w ux + (y - y0) uy in [0, L] and the offset |(y - y0) ux - w uy| <= r, each linear
-      in y. A vertical segment (ux = 0) reaches the line only if |w| <= r; a horizontal
-      one (uy = 0) gives y0 -/+ r exactly. Zero-length segments are discs only."""
+      w ux + (y - y0) uy in [0, L] and the offset |(y - y0) ux - w uy| < r, each linear
+      in y. A vertical segment (ux = 0) reaches the line only if |w| < r; a horizontal
+      one (uy = 0) gives y0 -/+ r exactly. Zero-length segments are discs only.
+    The points at exactly r are not in the interval: they are valid centres (Codex
+    review 2026-12-01, research/reviews/2026-12-01-traced-outline-and-hole/, finding 2). So a piece
+    that only touches the line (a disc with |bx - px| = r, a vertical segment with
+    |w| = r, an empty or one-point band) gives nothing."""
     x0, y0, x1, y1 = segments.T
     dx, dy = x1 - x0, y1 - y0
     length = np.hypot(dx, dy)
@@ -195,7 +199,7 @@ def near_intervals(segments: np.ndarray, bx: float, r: float) -> np.ndarray:
     hi = np.full(len(segments), -np.inf)
     for px, py in ((x0, y0), (x1, y1)):
         h2 = r * r - (bx - px) ** 2
-        ok = h2 >= 0
+        ok = h2 > 0
         h = np.sqrt(np.where(ok, h2, 0.0))
         lo = np.where(ok, np.minimum(lo, py - h), lo)
         hi = np.where(ok, np.maximum(hi, py + h), hi)
@@ -214,12 +218,12 @@ def near_intervals(segments: np.ndarray, bx: float, r: float) -> np.ndarray:
         ob = y0 + (w * uy + r) / ux
         o_lo = np.where(ux != 0, np.minimum(oa, ob), -np.inf)
         o_hi = np.where(ux != 0, np.maximum(oa, ob), np.inf)
-        o_ok = (ux != 0) | (np.abs(w * uy) <= r)
+        o_ok = (ux != 0) | (np.abs(w * uy) < r)
     b_lo, b_hi = np.maximum(p_lo, o_lo), np.minimum(p_hi, o_hi)
-    band = (length > 0) & p_ok & o_ok & (b_lo <= b_hi)
+    band = (length > 0) & p_ok & o_ok & (b_lo < b_hi)
     lo = np.where(band, np.minimum(lo, b_lo), lo)
     hi = np.where(band, np.maximum(hi, b_hi), hi)
-    keep = lo <= hi
+    keep = lo < hi
     return np.column_stack([lo[keep], hi[keep]])
 
 

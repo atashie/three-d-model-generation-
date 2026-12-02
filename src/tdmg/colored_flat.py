@@ -668,8 +668,41 @@ def _hole_ring(silhouette, centre):
     return rings[k][0], [r for i, (r, _) in enumerate(rings) if i != k]
 
 
-def hole_checks(cells, hole: HolePlacement, thickness_mm: float,
-                rules: dict) -> list[CheckResult]:
+# fdm.hole.min_diameter's depth conditions, recorded in identity.params.hole.min_diameter_mm
+# as "conditions" (hole_depth_conditions) so a record is judged by the bounds it was built
+# with (Codex review 2026-12-01, round 3,
+# research/reviews/2026-12-01-traced-outline-and-hole/, finding 1).
+HOLE_DEPTH_KEYS = ("hole_depth_min_mm", "hole_depth_max_mm")
+
+
+def hole_depth_conditions(rules: dict) -> dict[str, float]:
+    """fdm.hole.min_diameter's conditions hole_depth_min_mm and hole_depth_max_mm, as
+    floats: the hole depths (here the thickness) for which the rule gives a value."""
+    return {k: float(rules[HOLE_RULE].conditions[k]) for k in HOLE_DEPTH_KEYS}
+
+
+def hole_check_status(check_id: str, measured, threshold: float, thickness_mm: float,
+                      conditions: dict) -> str:
+    """The status of a hole check (HOLE_DIAMETER_CHECK or HOLE_WALL_CHECK) from what it
+    measured, its threshold and the model's thickness: the one decision hole_checks makes
+    and tdmg.color_slicing._check_hole repeats on a record (Codex review 2026-12-01, round
+    2, research/reviews/2026-12-01-traced-outline-and-hole/, finding 1).
+
+    measured None (the hole is not in the model): FAIL. HOLE_DIAMETER_CHECK with a
+    thickness (the hole's depth) outside conditions (hole_depth_conditions: the recorded
+    hole_depth_min_mm to hole_depth_max_mm): UNKNOWN. Otherwise PASS when measured is at
+    least the threshold, else FAIL."""
+    if measured is None:
+        return "FAIL"
+    if check_id == HOLE_DIAMETER_CHECK:
+        depth_min, depth_max = (conditions[k] for k in HOLE_DEPTH_KEYS)
+        if not depth_min <= thickness_mm <= depth_max:
+            return "UNKNOWN"
+    return "PASS" if measured >= threshold else "FAIL"
+
+
+def hole_checks(cells, hole: HolePlacement, thickness_mm: float, rules: dict,
+                conditions: dict | None = None) -> list[CheckResult]:
     """F2.hole_diameter and F3.hole_wall, measured on the built, gridded silhouette
     cells.silhouette (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11).
 
@@ -678,7 +711,8 @@ def hole_checks(cells, hole: HolePlacement, thickness_mm: float,
     - F2.hole_diameter: 2 x the distance from the centre to the ring (the largest circle
       about the centre that the gridded hole holds), against fdm.hole.min_diameter. The
       rule holds only for a hole depth (here the thickness: the hole goes through) within
-      its conditions hole_depth_min_mm to hole_depth_max_mm; outside them the check is
+      conditions hole_depth_min_mm to hole_depth_max_mm (the ones make_colored_flat
+      records; hole_depth_conditions(rules) when not given); outside them the check is
       UNKNOWN, with the measured value kept (the rule's notes).
     - F3.hole_wall: the distance from the ring to every other ring of cells.silhouette
       (the thinnest plastic between the hole and any other edge), against
@@ -686,28 +720,30 @@ def hole_checks(cells, hole: HolePlacement, thickness_mm: float,
     """
     least = float(rules[HOLE_RULE].default)
     wall = float(rules[WALL_RULE].default)
-    depth_min = float(rules[HOLE_RULE].conditions["hole_depth_min_mm"])
-    depth_max = float(rules[HOLE_RULE].conditions["hole_depth_max_mm"])
+    if conditions is None:
+        conditions = hole_depth_conditions(rules)
+    depth_min, depth_max = (conditions[k] for k in HOLE_DEPTH_KEYS)
     ring, others = _hole_ring(cells.silhouette, hole.centre_mm)
     if ring is None:
-        return [CheckResult(HOLE_DIAMETER_CHECK, "FAIL", None, least, HOLE_RULE,
-                            HOLE_NOT_IN_MODEL),
-                CheckResult(HOLE_WALL_CHECK, "FAIL", None, wall, WALL_RULE,
-                            HOLE_NOT_IN_MODEL)]
+        return [CheckResult(cid, hole_check_status(cid, None, value, thickness_mm, conditions),
+                            None, value, rule, HOLE_NOT_IN_MODEL)
+                for cid, value, rule in ((HOLE_DIAMETER_CHECK, least, HOLE_RULE),
+                                         (HOLE_WALL_CHECK, wall, WALL_RULE))]
     diameter = 2 * float(shapely.distance(shapely.Point(hole.centre_mm), ring))
     asked = (f"the hole's inscribed diameter in the gridded model, about its centre; "
              f"{hole.diameter_mm:g} mm was asked")
-    if not depth_min <= thickness_mm <= depth_max:
-        f2 = CheckResult(HOLE_DIAMETER_CHECK, "UNKNOWN", diameter, least, HOLE_RULE,
+    f2_status = hole_check_status(HOLE_DIAMETER_CHECK, diameter, least, thickness_mm, conditions)
+    if f2_status == "UNKNOWN":
+        f2 = CheckResult(HOLE_DIAMETER_CHECK, f2_status, diameter, least, HOLE_RULE,
                          f"{HOLE_RULE} gives no value for a hole {thickness_mm:g} mm deep "
                          f"(its conditions: {depth_min:g} to {depth_max:g} mm); {asked}")
     else:
-        f2 = CheckResult(HOLE_DIAMETER_CHECK, "PASS" if diameter >= least else "FAIL",
-                         diameter, least, HOLE_RULE, asked)
+        f2 = CheckResult(HOLE_DIAMETER_CHECK, f2_status, diameter, least, HOLE_RULE, asked)
     thinnest = float(shapely.distance(ring, shapely.MultiLineString(others)))
-    f3 = CheckResult(HOLE_WALL_CHECK, "PASS" if thinnest >= wall else "FAIL", thinnest,
-                     wall, WALL_RULE, "the thinnest plastic between the hole and any other "
-                     "edge of the gridded model")
+    f3 = CheckResult(HOLE_WALL_CHECK,
+                     hole_check_status(HOLE_WALL_CHECK, thinnest, wall, thickness_mm, conditions),
+                     thinnest, wall, WALL_RULE, "the thinnest plastic between the hole and "
+                     "any other edge of the gridded model")
     return [f2, f3]
 
 
@@ -1015,7 +1051,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     except ThreeMFError as e:
         raise ColoredFlatError(f"model.3mf cannot be written: {e}") from None
     files[MODEL_3MF] = model_3mf
-    holed = [] if hole is None else hole_checks(cells, hole, thickness, rules)
+    depth = None if hole is None else hole_depth_conditions(rules)
+    holed = [] if hole is None else hole_checks(cells, hole, thickness, rules, depth)
     assembly = {"ams": ams_result["assembly"] + [export_3mf_check(model_3mf, shells),
                                                  *holed, slicer_check()],
                 "glue": glue_result["assembly"] + [slicer_check()] if build_glue else []}
@@ -1063,7 +1100,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         # Only with a hanging hole, so a record without one keeps its identity and id.
         params["hole"] = {"diameter_mm": hole.diameter_mm, "segments": HOLE_SEGMENTS,
                           "wall_mm": {"value": wall, "rule": WALL_RULE},
-                          "min_diameter_mm": {"value": least, "rule": HOLE_RULE}}
+                          "min_diameter_mm": {"value": least, "rule": HOLE_RULE,
+                                              "conditions": depth}}
     identity = colorflat_identity(colors_id=plan.record["colors_id"],
                                   selection_id=selection["selection_id"],
                                   mask_pixels_sha256=selection["mask_pixels_sha256"],

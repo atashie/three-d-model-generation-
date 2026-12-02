@@ -1504,6 +1504,229 @@ def test_a_malformed_hole_block_is_refused(holed_folder, tmp_path, orca, change,
     _refused(holed_folder, tmp_path, orca(), message)
 
 
+def _ams_check(r, cid):
+    return next(c for c in r["assembly"]["ams"] if c["id"] == cid)
+
+
+def _shift(key, i, by):
+    def change(r):
+        r["hole"][key][i] += by
+    return change
+
+
+# Codex review 2026-12-01, research/reviews/2026-12-01-traced-outline-and-hole/, finding 1: a hole
+# block that contradicts its identity, its transform, its own placement or the hole checks
+# is refused (tdmg.color_slicing._check_hole).
+# Each change breaks the invariant its message names (and may break later ones too).
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda r: r["hole"]["rules"].update({"fdm.wall.min_thickness": 10.0}),
+     "rules are not identity.params.hole's"),
+    (lambda r: r["hole"]["rules"].update({"fdm.hole.min_diameter": 3.0}),
+     "rules are not identity.params.hole's"),
+    (_shift("centre_mm", 0, 1e-6), "not on the vertical through the balance point"),
+    (lambda r: r["hole"].update(centre_mm=[r["hole"]["balance_point_mm"][0],
+                                           r["hole"]["balance_point_mm"][1]]),
+     "not above the balance point"),
+    (lambda r: r["hole"].update(apothem_mm=0.01), "below diameter_mm / 2"),
+    (lambda r: r["hole"].update(apothem_mm=r["hole"]["apothem_mm"] + 1e-6),
+     r"apothem_mm .* is not diameter_mm / 2 \+ snap"),
+    (lambda r: r["hole"].update(circumradius_mm=r["hole"]["circumradius_mm"] + 1e-6),
+     r"circumradius_mm .* is not apothem_mm / cos"),
+    (lambda r: r["hole"].update(needed_mm=r["hole"]["needed_mm"] + 1e-6),
+     r"needed_mm .* is not circumradius_mm \+ wall \+ 2 snap"),
+    (lambda r: r["hole"].update(clearance_mm=0.9), "below wall \\+ 2 snap"),
+    (lambda r: r["hole"].update(clearance_mm=100.0), "above needed_mm - apothem_mm"),
+    (_shift("centre_px", 1, 1e-3), "centre_px is not centre_mm through the record's"),
+    (_shift("centre_px", 0, 1e-3), "centre_px is not centre_mm through the record's"),
+    (_shift("balance_point_px", 0, 1e-3), "balance_point_px is not balance_point_mm"),
+    (lambda r: r["transform"].update(y1_px=r["transform"]["y1_px"] + 1),
+     "centre_px is not centre_mm through the record's"),
+    (lambda r: r.pop("transform"), "no valid transform"),
+    (lambda r: _ams_check(r, "F2.hole_diameter").update(threshold=1.0),
+     "rule fdm.hole.min_diameter is not the rule and threshold of the one F2.hole_diameter"),
+    (lambda r: _ams_check(r, "F3.hole_wall").update(threshold=0.5),
+     "rule fdm.wall.min_thickness is not the rule and threshold of the one F3.hole_wall"),
+    (lambda r: _ams_check(r, "F3.hole_wall").update(rule="fdm.hole.min_diameter"),
+     "the one F3.hole_wall"),
+    (lambda r: r["assembly"]["ams"].remove(_ams_check(r, "F2.hole_diameter")),
+     "the one F2.hole_diameter"),
+    (lambda r: r["assembly"]["ams"].append(_ams_check(r, "F3.hole_wall")),
+     "the one F3.hole_wall"),
+])
+def test_a_contradictory_hole_block_is_refused(holed_folder, tmp_path, orca, change,
+                                               message):
+    _edit(holed_folder, change)
+    _refused(holed_folder, tmp_path, orca(), message)
+
+
+def test_codex_s_hole_edits_together_are_refused(holed_folder):
+    # The review's reproduction: wall 10.0 against the identity's 0.9, the centre off the
+    # vertical, apothem 0.01, clearance 100.0, all in one block.
+    def change(r):
+        r["hole"]["rules"]["fdm.wall.min_thickness"] = 10.0
+        r["hole"].update(centre_mm=[999, -100], apothem_mm=0.01, clearance_mm=100.0)
+    _edit(holed_folder, change)
+    with pytest.raises(SlicerError, match="is inconsistent: the hole block"):
+        cs.read_colored(holed_folder)
+
+
+def test_identity_hole_rules_that_are_not_the_rule_ids_are_refused(holed_folder):
+    # identity.params.hole's wall_mm names another rule; colorflat_id is recomputed so
+    # only the hole check can refuse it.
+    from tdmg.colored_flat import colorflat_id
+
+    def change(r):
+        r["identity"]["params"]["hole"]["wall_mm"]["rule"] = "fdm.hole.min_diameter"
+        r["colorflat_id"] = colorflat_id(r["identity"])
+    _edit(holed_folder, change)
+    with pytest.raises(SlicerError, match="rules are not identity.params.hole's"):
+        cs.read_colored(holed_folder)
+
+
+def test_the_built_hole_block_is_accepted(holed_colored):
+    record, _, _ = cs.read_colored(holed_colored)
+    assert "hole" in record
+
+
+
+# Codex review 2026-12-01 (round 2), research/reviews/2026-12-01-traced-outline-and-hole/,
+# finding 1: each hole check's status must be the one its measurement, threshold and the
+# identity's thickness give (tdmg.colored_flat.hole_check_status).
+NOT_IN_MODEL = "the hole is not in the model"
+
+
+@pytest.fixture(scope="module")
+def holed_thin(tmp_path_factory):
+    """The holed test plan at 1.5 mm, below fdm.hole.min_diameter's 2 mm depth: its
+    F2.hole_diameter is UNKNOWN."""
+    root = tmp_path_factory.mktemp("holed-thin")
+    sel = write_sel(root / "sel")
+    assert write_plan(sel, root / "colors")["ready"] is True
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=1.5,
+                            hole_mm=5.0)
+    assert _ams_check(rec, "F2.hole_diameter")["status"] == "UNKNOWN"
+    return root / "out"
+
+
+def _set(cid, **values):
+    def change(r):
+        _ams_check(r, cid).update(values)
+    return change
+
+
+def _both_missing(status="FAIL", note=NOT_IN_MODEL):
+    def change(r):
+        for cid in ("F2.hole_diameter", "F3.hole_wall"):
+            _ams_check(r, cid).update(measured=None, status=status, note=note)
+    return change
+
+
+def test_a_thin_holed_build_is_accepted(holed_thin):
+    record, _, _ = cs.read_colored(holed_thin)
+    assert _ams_check(record, "F2.hole_diameter")["status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("status", ["PASS", "FAIL"])
+def test_an_unknown_hole_diameter_made_known_is_refused(holed_thin, tmp_path, status):
+    folder = tmp_path / "thin"
+    shutil.copytree(holed_thin, folder)
+    _edit(folder, _set("F2.hole_diameter", status=status))
+    with pytest.raises(SlicerError, match="F2.hole_diameter has status"):
+        cs.read_colored(folder)
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (_set("F3.hole_wall", measured=0.1), "F3.hole_wall has status 'PASS'"),
+    (_set("F3.hole_wall", status="FAIL"), "F3.hole_wall has status 'FAIL'"),
+    (_set("F3.hole_wall", status="UNKNOWN"), "F3.hole_wall has status 'UNKNOWN'"),
+    (_set("F2.hole_diameter", status="UNKNOWN"), "F2.hole_diameter has status 'UNKNOWN'"),
+    (_set("F2.hole_diameter", status="FAIL"), "F2.hole_diameter has status 'FAIL'"),
+    (_set("F2.hole_diameter", measured=1.0), "F2.hole_diameter has status 'PASS'"),
+    (_set("F2.hole_diameter", measured="5"), "F2.hole_diameter's measured"),
+    (_set("F2.hole_diameter", measured=True), "F2.hole_diameter's measured"),
+    (_set("F3.hole_wall", measured=float("inf")), "F3.hole_wall's measured"),
+    (_set("F3.hole_wall", measured=None), "F3.hole_wall has status 'PASS'"),
+    (_set("F3.hole_wall", measured=None, status="FAIL"), "F3.hole_wall's note"),
+    (_set("F3.hole_wall", measured=None, status="FAIL", note=NOT_IN_MODEL),
+     "one hole check finds the hole and the other does not"),
+    (_both_missing(status="PASS"), "has status 'PASS'"),
+    (_both_missing(note="gone"), "note"),
+    (_set("F2.hole_diameter", note=NOT_IN_MODEL), "F2.hole_diameter's note"),
+])
+def test_a_hole_check_status_that_contradicts_its_evidence_is_refused(
+        holed_folder, change, message):
+    _edit(holed_folder, change)
+    with pytest.raises(SlicerError, match=message):
+        cs.read_colored(holed_folder)
+
+
+# Codex review 2026-12-01, round 3, research/reviews/2026-12-01-traced-outline-and-hole/,
+# finding 1: a record's hole check statuses are judged by the depth conditions recorded in
+# identity.params.hole.min_diameter_mm, not by today's rule.
+
+
+@pytest.fixture(scope="module")
+def holed_2mm(tmp_path_factory):
+    root = tmp_path_factory.mktemp("holed-2mm")
+    sel = write_sel(root / "sel")
+    assert write_plan(sel, root / "colors")["ready"] is True
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=2.0,
+                            hole_mm=5.0)
+    assert _ams_check(rec, "F2.hole_diameter")["status"] == "PASS"
+    return root / "out"
+
+
+def test_an_old_record_is_judged_by_its_recorded_depths(holed_2mm, monkeypatch):
+    # Codex's reproduction: the loaded rule's minimum depth changed to 3 mm in memory; the
+    # untouched 2 mm record (PASS under its recorded 2-6 mm) is still accepted.
+    from tdmg.rules import load_rules
+    real = load_rules()
+    rule = real["fdm.hole.min_diameter"]
+    changed = {**real, rule.id: rule.model_copy(update={"conditions": {
+        **rule.conditions, "hole_depth_min_mm": 3}})}
+    monkeypatch.setattr(cs, "load_rules", lambda *a, **k: changed)
+    import tdmg.colored_flat
+    monkeypatch.setattr(tdmg.colored_flat, "load_rules", lambda *a, **k: changed,
+                        raising=False)
+    record, _, _ = cs.read_colored(holed_2mm)
+    assert _ams_check(record, "F2.hole_diameter")["status"] == "PASS"
+
+
+def _conditions(**values):
+    from tdmg.colored_flat import colorflat_id
+
+    def change(r):
+        entry = r["identity"]["params"]["hole"]["min_diameter_mm"]
+        if values.get("drop"):
+            entry.pop("conditions")
+        else:
+            entry["conditions"].update(values)
+        r["colorflat_id"] = colorflat_id(r["identity"])
+    return change
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    # The recorded bounds now exclude 3 mm, so the recorded PASS contradicts them.
+    (_conditions(hole_depth_min_mm=4.0), "F2.hole_diameter has status 'PASS'"),
+    (_conditions(hole_depth_max_mm=2.5), "F2.hole_diameter has status 'PASS'"),
+    (_conditions(hole_depth_min_mm=7.0), "min_diameter_mm"),       # min above max
+    (_conditions(hole_depth_min_mm="2"), "min_diameter_mm"),
+    (_conditions(hole_depth_min_mm=True), "min_diameter_mm"),
+    (_conditions(extra=1.0), "min_diameter_mm"),
+    (_conditions(drop=True), "min_diameter_mm"),
+])
+def test_tampered_recorded_depths_are_refused(holed_folder, change, message):
+    _edit(holed_folder, change)
+    with pytest.raises(SlicerError, match=message):
+        cs.read_colored(holed_folder)
+
+
+def test_both_hole_checks_failed_as_not_in_the_model_are_accepted(holed_folder):
+    # Consistent with themselves (the verdict then is not PRINTABLE).
+    _edit(holed_folder, _both_missing())
+    cs.read_colored(holed_folder)
+
+
 def test_a_hole_block_that_is_not_a_dict_is_refused(holed_folder, tmp_path, orca):
     _edit(holed_folder, lambda r: r.update(hole="5 mm"))
     _refused(holed_folder, tmp_path, orca(), "does not have the keys")

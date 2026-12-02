@@ -60,8 +60,10 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
    and `keep`). It is an owner style choice. Plans without it are byte-identical to
    today. `outline_color` picks the line color as under `keep` (`auto` or a list; the
    core, the family's darkest member, is the line color). `outline_width_mm` is the
-   minimum printed line width W (default: the rule `color.outline.keep_width`, 0.5 mm;
-   it must exceed `flat.sliver.opening_width`, as under `keep`).
+   target line width W (default: the rule `color.outline.keep_width`, 0.5 mm; it must
+   exceed `flat.sliver.opening_width`, as under `keep`). It is not a minimum: every line
+   grows by the same e (item 3), so a line part drawn thinner than w stays thinner than
+   W, and cleanup removes it only below the opening (Codex review 2026-12-01, round 2).
 2. **The colors stage** runs as under `drop`: the family's pixels go to the nearest other
    color, then merges and cleanup, so the source-resolution labels hold no line. It
    records the line color (the core's RGB, as `keep` paints it) and the drawn width
@@ -117,8 +119,10 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
 ## Testing
 
 - Unit tests on synthetic drawings: a soft line between two colors is placed within a
-  fine pixel of its drawn centre; every line is at least W wide after cleanup; a line
-  narrower than W grows by e on both sides; a color strip narrower than the opening
+  fine pixel of its drawn centre; a line narrower than W grows by e on both sides; a line
+  part narrower than the opening is removed by cleanup (not "every line is at least W":
+  plan question 4); when the opening would remove every pixel of the map, cleanup
+  changes nothing (`trace_line`'s fallback; Codex review 2026-12-01, round 3); a color strip narrower than the opening
   becomes line; `drop` and `keep` records are unchanged (byte comparison, as for
   `thin_lines`).
 - On the job: the evidence README's measurements (missing and bleed) as a regression,
