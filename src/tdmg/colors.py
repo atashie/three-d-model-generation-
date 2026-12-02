@@ -43,7 +43,8 @@ defaults), and then:
    color (tdmg.color_plan's line_index; when the drop left the core no pixel, it is
    appended to the palette with count 0, as it has no pixel in labels.png). The record's
    trace block (trace_block; schema tdmg.colors/6, methods.trace, and the rules
-   color.outline.trace_blur_px and flat.smooth.sigma_px in the identity) holds the values
+   color.outline.trace_blur_px, color.outline.trace_width_percentile and
+   flat.smooth.sigma_px in the identity) holds the values
    the trace runs with. The preview traces the line on the fine map
    (tdmg.color_trace.traced_fine, inside the model's outline S from model_region) and adds
    a legend row (trace_legend); tdmg flat --colors calls the same function on the same
@@ -108,6 +109,7 @@ from tdmg.color_plan import final_color, plan_colors
 from tdmg.color_trace import (
     BLUR_RULE,
     TRACE_METHOD,
+    WIDTH_PERCENTILE_RULE,
     TraceError,
     TraceMaps,
     model_region,
@@ -253,11 +255,14 @@ GAPS_NONE_FOUND = ("thin_lines gap: no thin line was found, so no groove is cut;
                    "so a width far from the drawn lines' finds none")
 
 # --- outlines trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) -------------
-# The rules the trace reads (identity.rules under trace only): the blur, and the R1 outline
-# smoothing that sets the model's outline S, to which the line is clipped. The width is the
-# setting outline_width_mm (hashed as a setting, as under keep), and the opening is the
-# cleanup's rule, already in identity.rules.
-TRACE_RULES = (BLUR_RULE, SMOOTH_RULE)
+# The rules the trace reads (identity.rules under trace only), with their units: the blur,
+# the percentile of the traced line's widths taken as its width w (plan Task 8, the owner's
+# choice of 2026-12-02), and the R1 outline smoothing that sets the model's outline S, to
+# which the line is clipped. The width is the setting outline_width_mm (hashed as a
+# setting, as under keep), and the opening is the cleanup's rule, already in
+# identity.rules.
+TRACE_RULE_UNITS = {BLUR_RULE: "px", WIDTH_PERCENTILE_RULE: "percentile", SMOOTH_RULE: "px"}
+TRACE_RULES = tuple(TRACE_RULE_UNITS)
 TRACE_SILHOUETTE = ("the model's outline S: tdmg.flat.silhouette at flat.smooth.sigma_px, "
                     "cleaned (flat.sliver.opening_width, flat.island.min_square_side), "
                     "sampled at the fine pixel centres")
@@ -267,13 +272,15 @@ TRACE_NOTE = ("traced after smoothing, on the fine map: the line is the image's 
               "CIELAB), thickened by grow_mm on each side and clipped to the model, then "
               "every color is opened at flat.sliver.opening_width; a color narrower than "
               "that between lines becomes line. grow_mm comes from traced_width_px, the "
-              "median width of the traced line itself (the approved prototype measured the "
-              "median of the drawn line), not from the outline family's stroke_width_px, "
-              "which counts the blurred fringe tones as family and is its 90th percentile. "
-              "Lines drawn thinner than traced_width_px end below width_mm, and one thinner "
-              "than the opening less 2 x grow_mm is removed by the opening. Printing a line "
-              "this thin is untested.")
-TRACE_LEGEND = ("traced line {hex}: median width {w:.2f} px ({wmm:.3f} mm), thickened {e:.3f} mm a "
+              "width of the traced line itself at the percentile width_percentile "
+              "(color.outline.trace_width_percentile, set on one image to give the approved "
+              "prototype's growth), not from the outline family's stroke_width_px, which "
+              "counts the blurred fringe tones as family and is its 90th percentile. Lines "
+              "drawn thinner than traced_width_px end below width_mm, and one thinner than "
+              "the opening less 2 x grow_mm is removed by the opening. Printing a line this "
+              "thin is untested.")
+TRACE_LEGEND = ("traced line {hex}: width {w:.2f} px ({wmm:.3f} mm) at percentile {p:g}, "
+                "thickened {e:.3f} mm a "
                 "side to at least {W:g} mm where drawn that wide, colors opened at "
                 "{opening:g} mm on the fine map (outlines: trace); untested in print")
 # Refused: no fine pixel inside the model takes the line color, so there is nothing to
@@ -386,8 +393,9 @@ def colors_identity(*, methods: dict, selection_id: str, cutout_pixels_sha256: s
     with the line step, docs/plans/2026-11-19-widen-lines.md Task 5, and the four ridge
     rules, loop_path_factor, run_tolerance, close_reach and ridge_smooth, added after the
     Codex review of the fixes), and under outlines trace only the two trace rules
-    (TRACE_RULES: color.outline.trace_blur_px, and flat.smooth.sigma_px, which sets the
-    model's outline S the line is clipped to), with methods.trace (TRACE_METHOD) in
+    (TRACE_RULES: color.outline.trace_blur_px, color.outline.trace_width_percentile, and
+    flat.smooth.sigma_px, which sets the model's outline S the line is clipped to), with
+    methods.trace (TRACE_METHOD) in
     methods; the trace's width is outline_width_mm, hashed as a setting as before. Outside
     trace, the preview's
     outer outline (flat.smooth.sigma_px) is display only and not part of it. The edges
@@ -1183,16 +1191,20 @@ def lines_legend(block: dict) -> str:
 
 
 def _trace_rule(rules: dict, rule_id: str) -> float:
-    """A trace rule's default (TRACE_RULES, both in px) as a float, after checking that it
-    is in the registry, in px, finite and at least 0. Raises ColorsError otherwise."""
+    """A trace rule's default (TRACE_RULES) as a float, after checking that it is in the
+    registry, in its unit (TRACE_RULE_UNITS), finite and at least 0, and a percentile at
+    most 100. Raises ColorsError otherwise."""
     if rule_id not in rules:
         raise ColorsError(f"rule {rule_id} is not in the rules registry")
     rule = rules[rule_id]
-    if rule.unit != "px":
-        raise ColorsError(f"{rule_id} must be in 'px', got {rule.unit!r}")
+    unit = TRACE_RULE_UNITS[rule_id]
+    if rule.unit != unit:
+        raise ColorsError(f"{rule_id} must be in {unit!r}, got {rule.unit!r}")
     value = float(rule.default)
     if not math.isfinite(value) or value < 0:
         raise ColorsError(f"{rule_id} must be finite and at least 0, got {value}")
+    if unit == "percentile" and value > 100:
+        raise ColorsError(f"{rule_id} must be at most 100, got {value}")
     return value
 
 
@@ -1204,7 +1216,7 @@ def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersamp
     method: TRACE_METHOD. line_index, appended: the plan's (tdmg.color_plan: the final
     palette entry with the core's color, or one appended past the last). line_hex, core:
     the outline core's hex and extraction index. traced_width_px: the traced line's own
-    width w, tdmg.color_trace.traced_width_px (the median, TRACED_WIDTH_PERCENTILE, of the
+    width w, tdmg.color_trace.traced_width_px (the percentile width_percentile of the
     ridge widths of the fine pixels that take the line color inside the model's outline S,
     before growth; cutout_rgb, mask, the final palette's rgb (palette_rgb) and maps,
     tdmg.color_trace.trace_maps on model_region's outline with the blur rule, are its
@@ -1212,19 +1224,22 @@ def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersamp
     traced_width_mm = w x mm_per_px. Not the outline family's stroke_width_px: that is the
     90th percentile and counts the blurred fringe tones as family (4.0 px against about
     2.5 px traced on tests/test_colors.py's soft_cartoon, which left the grown line below
-    the opening; controller's decision 2026-12-01). The rebuild in verify_colors computes
-    it again and compares it exactly. width_mm: the setting outline_width_mm, W.
+    the opening; controller's decision 2026-12-01). width_percentile: the rule
+    color.outline.trace_width_percentile (5: the median read the soft fringe on
+    roadie-holiday-ornament and the growth was too small to keep the hat's thinner lines;
+    plan Task 8, the owner's choice of 2026-12-02). The rebuild in verify_colors computes
+    w again and compares it exactly. width_mm: the setting outline_width_mm, W.
     grow_mm = max(0, (W - w x mm_per_px) / 2), the growth on each side, and
     grow_px = grow_mm / mm_per_px. blur_px: color.outline.trace_blur_px.
     opening_px = flat.sliver.opening_width / mm_per_px. Every width is at the plan's scale
     (mm_per_px), as under keep (plan, question 5), so the preview and the build trace the
-    same line. rules: the two TRACE_RULES' values. silhouette, traced_after, notes: what the
+    same line. rules: the three TRACE_RULES' values. silhouette, traced_after, notes: what the
     line is clipped to, when it is traced, and TRACE_NOTE."""
     o = plan.outline
     values = {rid: _trace_rule(rules, rid) for rid in TRACE_RULES}
     w = traced_width_px(cutout_rgb, mask, supersample, np.asarray(palette_rgb, np.uint8),
                         plan.line_index, values[BLUR_RULE], maps.inside,
-                        classified=maps.classified)
+                        percentile=values[WIDTH_PERCENTILE_RULE], classified=maps.classified)
     if w is None:
         raise ColorsError(TRACE_NO_LINE)
     width = settings["outline_width_mm"]
@@ -1232,6 +1247,7 @@ def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersamp
     return {"method": TRACE_METHOD, "line_index": plan.line_index,
             "line_hex": plan.extracted.hex[o.core], "core": o.core,
             "appended": plan.line_appended, "traced_width_px": w,
+            "width_percentile": values[WIDTH_PERCENTILE_RULE],
             "traced_width_mm": w * mm_per_px, "width_mm": width, "grow_mm": grow_mm,
             "grow_px": grow_mm / mm_per_px, "blur_px": values[BLUR_RULE],
             "opening_px": limits.opening_width_mm / mm_per_px, "rules": values,
@@ -1243,7 +1259,8 @@ def trace_legend(block: dict, mm_per_px: float) -> str:
     """The preview's (and the CLI's) row about the traced line (TRACE_LEGEND). The opening
     is shown in mm: opening_px x mm_per_px, the plan's scale (the record's mm_per_px)."""
     return TRACE_LEGEND.format(hex=block["line_hex"], w=block["traced_width_px"],
-                               wmm=block["traced_width_mm"], e=block["grow_mm"],
+                               wmm=block["traced_width_mm"], p=block["width_percentile"],
+                               e=block["grow_mm"],
                                W=block["width_mm"], opening=block["opening_px"] * mm_per_px)
 
 

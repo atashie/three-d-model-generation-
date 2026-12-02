@@ -135,3 +135,17 @@ def test_trace_blur_rule_is_a_one_image_hypothesis_in_source_pixels():
     assert rule.applies_to == {"color": ["C2"]}
     assert {e.ref for e in rule.evidence} == {
         "research/verification/2026-12-01-traced-outline/README.md"}
+
+
+def test_trace_width_percentile_rule_is_a_one_image_hypothesis():
+    # docs/plans/2026-12-01-traced-outline-design.md, item 3, "Changed again (2026-12-02)":
+    # fitted on one image to the owner-approved look. Its README numbers are software
+    # measurements, but a hypothesis carries only untested evidence (above).
+    rule = RULES["color.outline.trace_width_percentile"]
+    assert (rule.unit, rule.default, rule.kind, rule.range) == (
+        "percentile", 5, "hypothesis", (0.0, 100.0))
+    assert rule.best_validation == "untested"
+    assert rule.applies_to == {"color": ["C2"]}
+    assert {e.ref for e in rule.evidence} == {
+        "research/verification/2026-12-01-traced-outline/README.md"}
+    assert "one image" in rule.notes and "untested" in rule.notes

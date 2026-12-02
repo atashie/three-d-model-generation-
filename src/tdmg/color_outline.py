@@ -189,8 +189,8 @@ def stroke_width_px(strokes: np.ndarray, percentile: float = STROKE_WIDTH_PERCEN
     centres from p to the nearest pixel that is not a stroke pixel (the frame beyond the
     image counts as not a stroke). The result is numpy's percentile (its default, linear
     interpolation) `percentile` of those values: by default STROKE_WIDTH_PERCENTILE, the
-    measure of the 7e-a record; tdmg.color_trace passes its own (the median of the traced
-    line, TRACED_WIDTH_PERCENTILE). A straight stroke n px wide reads n (n even: its two
+    measure of the 7e-a record; tdmg.color_trace.traced_width_px passes its own (the rule
+    color.outline.trace_width_percentile). A straight stroke n px wide reads n (n even: its two
     middle pixels are n/2 from the nearest non-stroke centre) or n + 1 (n odd). The
     distances are those stroke_ridge computes (_ridge_d2), so there is one distance
     transform per call.

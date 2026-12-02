@@ -7,7 +7,8 @@ from scipy import ndimage
 
 from tdmg.color_outline import stroke_width_px
 from tdmg.color_trace import (
-    TRACED_WIDTH_PERCENTILE,
+    TRACE_METHOD,
+    WIDTH_PERCENTILE_RULE,
     TraceError,
     TraceMaps,
     classify_fine,
@@ -20,12 +21,16 @@ from tdmg.color_trace import (
     traced_width_px,
 )
 from tdmg.flat import to_model
+from tdmg.rules import load_rules
 from tdmg.smoothing import smooth_labels
 
 S = 4
 WHITE, RED, GREEN = (240, 240, 240), (200, 30, 30), (48, 76, 65)
 PALETTE = np.array([WHITE, RED, GREEN], np.uint8)
 LINE = 2
+# The rule's percentile, as tdmg.colors.trace_block passes it (color.outline.trace_width_
+# percentile).
+P = float(load_rules()[WIDTH_PERCENTILE_RULE].default)
 
 
 def soft_vline(h, w, centre, width, left=WHITE, right=WHITE, ink=GREEN):
@@ -240,16 +245,42 @@ def test_bad_inputs_are_refused(change):
 
 # --- the traced line's width (controller's decision 2026-12-01, after Task 5) ---------------
 
-def test_traced_width_is_the_median_ridge_width_of_the_classified_line():
+def test_traced_width_is_the_rules_percentile_of_the_classified_line_ridge_widths():
     h, w = 40, 60
     rgb = soft_vline(h, w, 30.0, 3.0)                     # a 3 px soft line
     mask = np.ones((h, w), bool)
     inside = np.ones((h * S, w * S), bool)
-    got = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
+    got = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, percentile=P)
     line = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
-    assert got == stroke_width_px(line, percentile=TRACED_WIDTH_PERCENTILE) / S
-    assert TRACED_WIDTH_PERCENTILE == 50
+    assert got == stroke_width_px(line, percentile=P) / S
+    assert P == 5.0                                       # the rule's value (2026-12-02)
     assert abs(got - 3.0) <= 2 / S                        # n or n + 1 fine px, both sides
+
+
+def test_traced_width_takes_the_given_percentile():
+    # Two lines, 6 and 3 px wide: the 5th percentile reads the thin one, the median and the
+    # 90th the wide one; each is stroke_width_px at that percentile.
+    h, w = 40, 60
+    rgb = np.full((h, w, 3), WHITE, np.uint8)
+    for centre, width, cols in ((15.0, 6.0, slice(0, 30)), (45.0, 3.0, slice(30, 60))):
+        rgb[:, cols] = soft_vline(h, w, centre, width)[:, cols]
+    mask = np.ones((h, w), bool)
+    inside = np.ones((h * S, w * S), bool)
+    line = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
+    got = {p: traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, percentile=p)
+           for p in (5.0, 50.0, 90.0)}
+    for p, v in got.items():
+        assert v == stroke_width_px(line, percentile=p) / S
+    assert got[5.0] < got[90.0]
+    assert abs(got[5.0] - 3.0) <= 2 / S
+
+
+@pytest.mark.parametrize("bad", [-1.0, 100.5, float("nan"), float("inf"), "5", True, None])
+def test_a_bad_percentile_is_refused(bad):
+    rgb = soft_vline(20, 30, 15.0, 3.0)
+    with pytest.raises(TraceError, match="percentile"):
+        traced_width_px(rgb, np.ones((20, 30), bool), S, PALETTE, LINE, 0.8,
+                        np.ones((80, 120), bool), percentile=bad)
 
 
 def test_traced_width_counts_only_line_pixels_inside_s():
@@ -258,8 +289,9 @@ def test_traced_width_counts_only_line_pixels_inside_s():
     mask = np.ones((h, w), bool)
     inside = np.zeros((h * S, w * S), bool)
     inside[:, : 30 * S] = True                            # only the line's left half
-    half = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
-    full = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, np.ones_like(inside))
+    half = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, percentile=P)
+    full = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, np.ones_like(inside),
+                           percentile=P)
     assert half < full
 
 
@@ -269,17 +301,18 @@ def test_traced_width_works_on_the_line_bounding_box():
     big = np.full((80, 140, 3), WHITE, np.uint8)
     big[20:60, 40:100] = small
     a = traced_width_px(small, np.ones((40, 60), bool), S, PALETTE, LINE, 0.8,
-                        np.ones((160, 240), bool))
+                        np.ones((160, 240), bool), percentile=P)
     inside = np.zeros((320, 560), bool)
     inside[20 * S:60 * S, 40 * S:100 * S] = True
-    b = traced_width_px(big, np.ones((80, 140), bool), S, PALETTE, LINE, 0.8, inside)
+    b = traced_width_px(big, np.ones((80, 140), bool), S, PALETTE, LINE, 0.8, inside,
+                        percentile=P)
     assert a == b
 
 
 def test_no_traced_line_gives_none():
     rgb = np.full((20, 30, 3), WHITE, np.uint8)
     assert traced_width_px(rgb, np.ones((20, 30), bool), S, PALETTE, LINE, 0.8,
-                           np.ones((80, 120), bool)) is None
+                           np.ones((80, 120), bool), percentile=P) is None
 
 
 def test_stroke_width_percentile_parameter_keeps_the_default():
@@ -290,28 +323,61 @@ def test_stroke_width_percentile_parameter_keeps_the_default():
     assert stroke_width_px(s, percentile=50) == 2.0
 
 
-def test_a_line_much_thinner_than_the_median_is_cleaned_away():
-    """The limit of one width for the whole drawing: w is the median of the traced lines,
-    so a line much thinner than the others grows by too little and the cleanup removes
-    it, while the others are kept (controller's decision 2026-12-01)."""
-    h, w = 40, 90
+def _wide_and_thin(thin_rows):
+    """Three soft vertical lines 6 px wide over the whole height and one 2 px wide over
+    thin_rows, on white, 40 x 120 px; the thin line's centre column."""
+    h, w = 40, 120
     rgb = np.full((h, w, 3), WHITE, np.uint8)
-    for centre, width in ((15.0, 6.0), (35.0, 6.0), (70.0, 2.0)):
+    for centre, width, rows in ((15.0, 6.0, slice(None)), (45.0, 6.0, slice(None)),
+                                (75.0, 6.0, slice(None)), (100.0, 2.0, thin_rows)):
         line = soft_vline(h, w, centre, width)
         cols = slice(int(centre - 8), int(centre + 8))
-        rgb[:, cols] = line[:, cols]
-    mask = np.ones((h, w), bool)
-    inside = np.ones((h * S, w * S), bool)
-    wpx = traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside)
+        rgb[rows, cols] = line[rows, cols]
+    return rgb, 100
+
+
+def _trace_at_the_rules_width(rgb):
+    """w at the rule's percentile, and the trace grown to W = 6.5 px from it, opened at
+    4 px."""
+    h, w = rgb.shape[:2]
+    wpx = traced_width_px(rgb, np.ones((h, w), bool), S, PALETTE, LINE, 0.8,
+                          np.ones((h * S, w * S), bool), percentile=P)
+    grow = max(0.0, (6.5 - wpx) / 2)
+    return wpx, run(rgb, np.zeros((h, w), np.int32), grow_px=grow, opening_px=4.0).fine
+
+
+def test_a_line_thinner_than_the_rules_percentile_is_cleaned_away():
+    """The limit of one width for the whole drawing: w is the rule's percentile of the
+    traced line's widths, so a line much thinner than that, and too short to reach it,
+    grows by too little and the cleanup removes it, while the others are kept (the
+    rule's notes)."""
+    rgb, thin = _wide_and_thin(slice(16, 24))               # 8 px long: under 5% of ridge
+    mask = np.ones(rgb.shape[:2], bool)
+    wpx, out = _trace_at_the_rules_width(rgb)
     assert 5.0 <= wpx <= 7.0                              # the wide lines' width
     drawn = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
-    assert drawn[:, 66 * S:74 * S].any()                  # the thin line is traced ...
-    grow = max(0.0, (6.5 - wpx) / 2)                      # W of 6.5 px
-    out = run(rgb, np.zeros((h, w), np.int32), grow_px=grow, opening_px=4.0).fine
-    rows = slice(8 * S, (h - 8) * S)
-    assert not (out[rows, 66 * S:74 * S] == LINE).any()    # ... and cleaned away
-    for centre in (15, 35):
+    cols = slice((thin - 4) * S, (thin + 4) * S)
+    assert drawn[:, cols].any()                           # the thin line is traced ...
+    assert not (out[:, cols] == LINE).any()               # ... and cleaned away
+    rows = slice(8 * S, 32 * S)
+    for centre in (15, 45, 75):
         assert (out[rows, centre * S] == LINE).all()      # the wide lines are kept
+
+
+def test_a_thin_line_long_enough_to_set_the_percentile_is_kept():
+    """The same thin line drawn over the whole height holds more than 5% of the ridge
+    widths: w reads it, every line grows past the opening and the thin line is kept (the
+    median would read the wide lines and lose it)."""
+    rgb, thin = _wide_and_thin(slice(None))
+    wpx, out = _trace_at_the_rules_width(rgb)
+    assert wpx <= 3.0
+    rows = slice(8 * S, 32 * S)
+    for centre in (15, 45, 75, thin):
+        assert (out[rows, centre * S] == LINE).all()
+    h, w = rgb.shape[:2]
+    median = traced_width_px(rgb, np.ones((h, w), bool), S, PALETTE, LINE, 0.8,
+                             np.ones((h * S, w * S), bool), percentile=50.0)
+    assert median >= 5.0
 
 
 def test_the_bounding_box_width_equals_the_full_map_width():
@@ -325,8 +391,8 @@ def test_the_bounding_box_width_equals_the_full_map_width():
     inside = np.ones((h * S, w * S), bool)
     full = classify_fine(rgb, mask, S, PALETTE, 0.8) == LINE
     assert full.any() and not full[:4].any() and not full[:, :4].any()
-    want = stroke_width_px(full, percentile=TRACED_WIDTH_PERCENTILE) / S
-    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside) == want
+    want = stroke_width_px(full, percentile=P) / S
+    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, percentile=P) == want
 
 
 def _region_transform(h, w):
@@ -343,7 +409,7 @@ def test_trace_maps_give_the_same_trace_as_computing_them_inside():
     maps = trace_maps(rgb, mask, S, PALETTE, 0.8, region, transform)
     assert isinstance(maps, TraceMaps)
     assert not maps.inside.flags.writeable and not maps.classified.flags.writeable
-    block = {"method": "traced-outline/1", "line_index": LINE, "blur_px": 0.8,
+    block = {"method": TRACE_METHOD, "line_index": LINE, "blur_px": 0.8,
              "grow_px": 1.0, "opening_px": 1.0}
     fine = fine_of(np.zeros((h, w), np.int32))
     kw = {"cutout_rgb": rgb, "mask": mask, "region_mm": region, "transform": transform,
@@ -352,9 +418,9 @@ def test_trace_maps_give_the_same_trace_as_computing_them_inside():
     b = traced_fine(fine, S, block, maps=maps, **kw)
     assert np.array_equal(a.fine, b.fine) and (a.drawn_px, a.grown_px, a.cleaned_px) == (
         b.drawn_px, b.grown_px, b.cleaned_px)
-    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, maps.inside,
+    assert traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, maps.inside, percentile=P,
                            classified=maps.classified) == traced_width_px(
-        rgb, mask, S, PALETTE, LINE, 0.8, maps.inside)
+        rgb, mask, S, PALETTE, LINE, 0.8, maps.inside, percentile=P)
 
 
 @pytest.mark.parametrize("bad", ["shape", "dtype", "index"])
@@ -367,7 +433,8 @@ def test_a_bad_classified_map_is_refused(bad):
     cls = {"shape": cls[:-1], "dtype": cls.astype(np.int32),
            "index": np.full_like(cls, len(PALETTE))}[bad]
     with pytest.raises(TraceError, match="classified"):
-        traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, classified=cls)
+        traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, percentile=P,
+                        classified=cls)
 
 
 @pytest.mark.parametrize("other", ["supersample", "blur_px", "palette_rgb", "transform"])
@@ -377,7 +444,7 @@ def test_maps_made_with_other_values_are_refused(other):
     rgb = soft_vline(h, w, 30.3, 3.0)
     mask = np.ones((h, w), bool)
     region, transform = _region_transform(h, w)
-    block = {"method": "traced-outline/1", "line_index": LINE, "blur_px": 0.8,
+    block = {"method": TRACE_METHOD, "line_index": LINE, "blur_px": 0.8,
              "grow_px": 1.0, "opening_px": 1.0}
     made = {"supersample": S, "blur_px": 0.8, "palette_rgb": PALETTE,
             "transform": transform}

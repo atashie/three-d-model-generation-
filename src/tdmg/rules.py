@@ -30,7 +30,7 @@ Validation = Literal["untested", "measured", "source-tested", "peer-reviewed", "
 RULE_ID = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)+$")
 UNITS = {"mm", "mm2", "deg", "px", "x_nozzle", "triangles", "bool", "alpha8", "rgb8_distance",
          "count", "fraction", "ratio", "cielab_chroma",
-         "s"}
+         "s", "percentile"}
 ATTRIBUTE_KEYS = {"geometry": "G", "articulation": "A", "color": "C", "assembly": "L"}
 
 

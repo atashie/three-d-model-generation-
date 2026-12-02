@@ -14,7 +14,7 @@ research/verification/2026-12-01-traced-outline/v2.py, with these differences (p
 every fine pixel taking the nearest color (item 2); the cutout's outside is filled before
 the blur (item 3); the clip and the cleanup use the model's outline S, sampled at the
 fine-pixel centres, instead of the prototype's own blurred mask (item 5); the line grows
-by the given grow_px (from stroke_width_px, item 4) instead of v2.py's fixed median; the
+by the given grow_px (from traced_width_px, item 4) instead of v2.py's fixed 10 px; the
 color conversion is tdmg.color's float64 CIELAB instead of OpenCV's 8-bit Lab.
 
 Coordinates: the fine map has supersample s; fine pixel (row i, column j) is the cell
@@ -93,18 +93,19 @@ from tdmg.color_config import SMOOTH_RULE
 from tdmg.color_outline import stroke_width_px
 from tdmg.flat import FlatError, cleaning_params, silhouette
 
-TRACE_METHOD = "traced-outline/1"
+# /2 (2026-12-02): w, the traced line's width that sets the growth, is the percentile
+# color.outline.trace_width_percentile (5) of its ridge widths, not the median (/1).
+TRACE_METHOD = "traced-outline/2"
 BLUR_RULE = "color.outline.trace_blur_px"
-
-# The statistic of the traced line's ridge widths taken as its width w (traced_width_px):
-# the median, as the approved prototype v2.py measured the drawn line (10 px on
-# roadie-holiday-ornament; research/verification/2026-12-01-traced-outline/). Part of the
-# method's definition, not a threshold (controller's decision 2026-12-01, after Task 5:
-# the outline family's stroke_width_px, its 90th percentile, counts the blurred fringe
-# tones as family and so overstates the line: 4.0 px against about 2.5 px traced on
-# tests/test_colors.py's soft_cartoon, where the growth from it left the line below the
-# opening and cleanup removed all of it).
-TRACED_WIDTH_PERCENTILE = 50
+# The percentile of the traced line's ridge widths taken as its width w (traced_width_px;
+# the caller passes the rule's value). Not the outline family's stroke_width_px, its 90th
+# percentile, which counts the blurred fringe tones as family and so overstates the line
+# (controller's decision 2026-12-01, after Task 5). Not the median either: on
+# roadie-holiday-ornament with 4 colors the classified line includes its soft fringe, the
+# median read 12.5 px, the growth was 0.12 px and cleanup removed the hat's thinner lines;
+# the 5th percentile reads 10.0 px and gives v2.py's growth (plan Task 8, the owner's
+# choice of 2026-12-02; research/verification/2026-12-01-traced-outline/README.md).
+WIDTH_PERCENTILE_RULE = "color.outline.trace_width_percentile"
 
 # Fine rows classified (and tested for inside) at a time. It bounds the working memory
 # only: every fine pixel is computed from the same values by the same arithmetic whatever
@@ -456,12 +457,15 @@ def check_maps(maps: TraceMaps, supersample, blur_px, palette_rgb, transform: di
 
 
 def traced_width_px(cutout_rgb, mask, supersample, palette_rgb, line_index, blur_px,
-                    inside, *, classified=None) -> float | None:
+                    inside, *, percentile, classified=None) -> float | None:
     """The traced line's drawn width w in source pixels, or None when no fine pixel inside
-    S takes the line color: stroke_width_px at TRACED_WIDTH_PERCENTILE (the median of 2 x
-    the distance to the nearest non-line fine pixel at the line's ridge) of the fine pixels
-    that classify_fine gives line_index and that are inside (fine_inside's S), before any
-    growth, divided by the supersample.
+    S takes the line color: stroke_width_px at `percentile` (numpy's percentile, 0 to 100,
+    of 2 x the distance to the nearest non-line fine pixel at the line's ridge; tdmg.colors
+    passes the rule color.outline.trace_width_percentile, WIDTH_PERCENTILE_RULE) of the
+    fine pixels that classify_fine gives line_index and that are inside (fine_inside's S),
+    before any growth, divided by the supersample. One w serves the whole line: parts drawn
+    thinner than w end thinner than the target width after growth, and the cleanup can
+    still remove them.
 
     It is measured on the line mask's bounding box, with no explicit pad: stroke_width_px
     (stroke_ridge's distances) counts a one-pixel frame beyond the array as not line, and
@@ -482,6 +486,9 @@ def traced_width_px(cutout_rgb, mask, supersample, palette_rgb, line_index, blur
     if inside.shape != (h * s, w * s):
         raise TraceError(f"inside must be {(h * s, w * s)}, got {inside.shape}")
     blur = _number("blur_px", blur_px)
+    pct = _number("percentile", percentile)
+    if pct > 100:
+        raise TraceError(f"percentile must be at most 100, got {pct!r}")
     if classified is None:
         classified = classify_fine(rgb, mask, s, pal, blur)
     drawn = (_classified(classified, inside.shape, pal.shape[0]) == line) & inside
@@ -489,7 +496,7 @@ def traced_width_px(cutout_rgb, mask, supersample, palette_rgb, line_index, blur
     if not rows.size:
         return None
     box = drawn[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    width = stroke_width_px(box, percentile=TRACED_WIDTH_PERCENTILE)
+    width = stroke_width_px(box, percentile=pct)
     return None if width is None else width / s
 
 

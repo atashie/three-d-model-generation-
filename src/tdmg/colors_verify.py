@@ -62,7 +62,7 @@ from tdmg.color_outline import (
     shade_pairs,
 )
 from tdmg.color_plan import FATES
-from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, TraceMaps
+from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, WIDTH_PERCENTILE_RULE, TraceMaps
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     ENVIRONMENT_KEYS,
@@ -125,8 +125,8 @@ TRACE_METHODS = {**SUPPORTED_METHODS, "trace": TRACE_METHOD}
 # The trace block's keys, in the order tdmg.colors.trace_block makes them (colors.json is
 # written with sorted keys, so only the set is checked).
 TRACE_KEYS = ("method", "line_index", "line_hex", "core", "appended", "traced_width_px",
-              "traced_width_mm", "width_mm", "grow_mm", "grow_px", "blur_px", "opening_px",
-              "rules", "silhouette", "traced_after", "notes")
+              "width_percentile", "traced_width_mm", "width_mm", "grow_mm", "grow_px",
+              "blur_px", "opening_px", "rules", "silhouette", "traced_after", "notes")
 
 
 def supported_methods(settings) -> dict:
@@ -214,8 +214,8 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
        the same keys. Under widen the methods include methods.lines (LINES_METHOD), under
        gap methods.lines GAPS_METHOD, and under both the six line rules; under remove
        neither. Under outlines trace the methods include methods.trace (TRACE_METHOD) and
-       the rules color.outline.trace_blur_px and flat.smooth.sigma_px (TRACE_RULES); trace
-       with widen or gap is refused.
+       the rules color.outline.trace_blur_px, color.outline.trace_width_percentile and
+       flat.smooth.sigma_px (TRACE_RULES); trace with widen or gap is refused.
        As when resolving: extract >= colors, and check_extraction_indices against
        extraction.n_extracted (an int 1..extract), outline.family (sorted, distinct indices
        below it) and outline.core.
@@ -302,11 +302,12 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     the lines leaves the palette), a reason exactly when not cut; the rebuild then repeats
     which lines cut a pixel.
     The trace block (_check_trace) is present exactly under outlines trace, with exactly
-    the keys of TRACE_KEYS; its method, rules (the identity's), blur_px, opening_px
+    the keys of TRACE_KEYS; its method, rules (the identity's), blur_px, width_percentile
+    (color.outline.trace_width_percentile, the identity's), opening_px
     (flat.sliver.opening_width / mm_per_px), traced_width_px (a finite number above 0; its
-    value is the rebuild's, the traced line's median width) and traced_width_mm, width_mm
-    (settings.outline_width_mm), grow_mm and grow_px (their formula, exactly), line_index
-    and line_hex (a palette entry with the core's hex), core
+    value is the rebuild's, the traced line's width at width_percentile) and
+    traced_width_mm, width_mm (settings.outline_width_mm), grow_mm and grow_px (their
+    formula, exactly), line_index and line_hex (a palette entry with the core's hex), core
     (outline.core), appended (true exactly when that entry is the last and its count is
     0) and its texts are checked; the rebuild (9) must then give the same block exactly.
 
@@ -717,11 +718,14 @@ def _check_trace(record: dict, settings: dict, rules: dict, mm_per_px: float,
                                   f"{', '.join(TRACE_RULES)}")
     if type(block["blur_px"]) is not float or block["blur_px"] != rules[BLUR_RULE]:
         raise _trace_inconsistent(f"blur_px must be {BLUR_RULE}")
+    pct = block["width_percentile"]
+    if type(pct) is not float or pct != rules[WIDTH_PERCENTILE_RULE]:
+        raise _trace_inconsistent(f"width_percentile must be {WIDTH_PERCENTILE_RULE}")
     if type(block["opening_px"]) is not float or block["opening_px"] != opening_mm / mm_per_px:
         raise _trace_inconsistent("opening_px must be flat.sliver.opening_width / mm_per_px")
     outline = record["outline"]
-    # traced_width_px is measured on the traced line (tdmg.color_trace.traced_width_px);
-    # its form is checked here and its value by the rebuild, exactly.
+    # traced_width_px is measured on the traced line (tdmg.color_trace.traced_width_px, at
+    # width_percentile); its form is checked here and its value by the rebuild, exactly.
     w = block["traced_width_px"]
     if type(w) is not float or not math.isfinite(w) or w <= 0:
         raise _trace_inconsistent("traced_width_px must be a finite number above 0")

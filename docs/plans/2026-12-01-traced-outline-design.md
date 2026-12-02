@@ -34,6 +34,10 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
 - Shown two thickening prototypes and asked whether the line or the color between lines
   wins where both cannot print: "These are all bad - run a few iterations and review them
   yourself, the revert to me". The third prototype (below) was approved.
+- 2026-12-02, after the built trace lost the hat's thin lines (plan Task 8): asked
+  whether the line's growth should be set from the thinnest 5% of the traced line
+  (which gives the approved prototype's growth) and the job use 4 extracted colors:
+  "1) yes. Proceed to 2-7".
 
 ## Dead ends (measured; details in the evidence README)
 
@@ -78,6 +82,13 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
        cartoon it read 4.0 px against a traced line of 2.0 px, so e was too small and
        cleanup removed the whole line. The approved prototype used the median of the
        drawn line too. Line parts thinner than the opening less 2e are still removed.
+     - Changed again (2026-12-02, plan Task 8, owner's choice above): w is the **5th
+       percentile** of the traced line's width, the rule
+       `color.outline.trace_width_percentile`. On the job the median (12.5 px) gave
+       e = 0.12 px, and cleanup removed the hat's thinner lines (traced p10-p50 about
+       9.5-10.5 px, dark pixels about 8-11 px; the evidence README's addendum); the 5th
+       percentile (10.0 px) gives e = 1.37 px, the approved prototype's value, and keeps
+       them.
    - The grown line is painted over the fine map.
 4. **Fine-map cleanup:** after painting, each color's regions on the fine map get the
    same opening as cleanup (`flat.sliver.opening_width`, in fine pixels), and removed

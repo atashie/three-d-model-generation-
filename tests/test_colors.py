@@ -6,6 +6,7 @@ import dataclasses
 import hashlib
 import json
 import math
+import re
 import shutil
 import time
 
@@ -38,7 +39,7 @@ from tdmg.color_outline import (
     THIN_SHARE_RULE,
     handle_outlines,
 )
-from tdmg.color_trace import BLUR_RULE, TRACE_METHOD
+from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, WIDTH_PERCENTILE_RULE
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     GAP_DISPLAY_RGB,
@@ -2726,8 +2727,8 @@ def test_widen_has_no_notice(lined):
 # --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) -------------
 
 TRACE_KEYS = ["method", "line_index", "line_hex", "core", "appended", "traced_width_px",
-              "traced_width_mm", "width_mm", "grow_mm", "grow_px", "blur_px", "opening_px",
-              "rules", "silhouette", "traced_after", "notes"]
+              "width_percentile", "traced_width_mm", "width_mm", "grow_mm", "grow_px",
+              "blur_px", "opening_px", "rules", "silhouette", "traced_after", "notes"]
 
 
 def soft_cartoon(pupil=True):
@@ -2742,8 +2743,9 @@ def soft_cartoon(pupil=True):
 
 # The fixtures' config: outline_width_mm at its default (0.5 mm). With the outline family's
 # stroke width (4.0 px here, fringe tones included) as w, the growth was 0.5 px a side and
-# cleanup removed the whole 2 px line; w is now the traced line's own median width
-# (tdmg.color_trace.traced_width_px), so the line grows past the opening.
+# cleanup removed the whole 2 px line; w is now the traced line's own width at the rule's
+# percentile (color.outline.trace_width_percentile, 5; tdmg.color_trace.traced_width_px),
+# so the line grows past the opening.
 TRACE_CONFIG = b"outlines: trace\n"
 TRACE_WIDTH_MM = 0.5
 
@@ -2769,9 +2771,14 @@ def test_trace_record_block_identity_and_schema(traced):
     sel, out, rec = traced
     assert rec["schema"] == "tdmg.colors/6"
     assert rec["methods"]["trace"] == TRACE_METHOD == rec["identity"]["methods"]["trace"]
+    assert TRACE_METHOD == "traced-outline/2"          # w is the rule's percentile (2026-12-02)
     rules = rec["identity"]["rules"]
     assert rules[BLUR_RULE] == 0.8 and rules["flat.smooth.sigma_px"] == 2.5
+    assert rules[WIDTH_PERCENTILE_RULE] == 5.0
     b = rec["trace"]
+    assert b["width_percentile"] == 5.0 and type(b["width_percentile"]) is float
+    assert b["rules"] == {BLUR_RULE: 0.8, WIDTH_PERCENTILE_RULE: 5.0,
+                          "flat.smooth.sigma_px": 2.5}
     assert sorted(b) == sorted(TRACE_KEYS)     # colors.json is written with sorted keys
     o = rec["outline"]
     assert b["line_hex"] == o["core_hex"] and b["core"] == o["core"]
@@ -2866,8 +2873,8 @@ def test_the_preview_draws_exactly_the_traced_fine_map(traced, tmp_path, monkeyp
 
 @pytest.mark.parametrize("field, value", [
     ("grow_mm", 0.0), ("line_index", 0), ("appended", True), ("blur_px", 1.0),
-    ("traced_width_px", 3.0),
-    ("opening_px", 1.0), ("method", "traced-outline/0")])
+    ("traced_width_px", 3.0), ("width_percentile", 50.0), ("width_percentile", 5),
+    ("opening_px", 1.0), ("method", "traced-outline/1")])
 def test_verify_refuses_a_tampered_trace_block(traced, tmp_path, field, value):
     sel, out, _rec = traced
     bad = tmp_path / "bad"
@@ -2928,8 +2935,9 @@ def test_trace_text_in_the_legend_the_extracted_rows_and_the_cli(traced):
     _sel, _out, rec = traced
     b = rec["trace"]
     row = trace_legend(b, rec["mm_per_px"])
-    assert row == (f"traced line {b['line_hex']}: median width {b['traced_width_px']:.2f} "
-                   f"px ({b['traced_width_mm']:.3f} mm), thickened {b['grow_mm']:.3f} mm a side "
+    assert row == (f"traced line {b['line_hex']}: width {b['traced_width_px']:.2f} "
+                   f"px ({b['traced_width_mm']:.3f} mm) at percentile 5, thickened "
+                   f"{b['grow_mm']:.3f} mm a side "
                    f"to at least {b['width_mm']:g} mm where drawn that wide, colors opened "
                    f"at {b['opening_px'] * rec['mm_per_px']:g} mm on the fine map "
                    "(outlines: trace); untested in print")
@@ -2965,6 +2973,67 @@ def test_verify_recomputes_the_traced_width(traced, tmp_path):
     # Refused by the rebuild: the whole-record compare or the exact trace compare.
     with pytest.raises(ColorsError, match=r"rebuilt from its identity at trace\."):
         verify_colors(bad, sel, check_preview=False)
+
+
+def test_trace_width_is_the_rules_percentile_and_another_is_refused(traced, tmp_path):
+    """The block's width is traced_width_px at the rule's percentile; a record made as if
+    with another percentile (identity, block rules and width_percentile all 50, colors_id
+    recomputed, so every form check passes) is refused, because the identity's rule
+    values must equal the registry's."""
+    from tdmg.color_trace import model_region, trace_maps, traced_width_px
+    sel, out, rec = traced
+    v = verify_colors(out, sel)
+    mask = v.labels != OUTSIDE
+    pal = np.array([p["rgb"] for p in v.palette], np.uint8)
+    region, transform = model_region(mask, v.width_mm, RULES, A1)
+    maps = trace_maps(v.cutout_rgb, mask, v.supersample, pal, 0.8, region, transform)
+    b = rec["trace"]
+    w = {p: traced_width_px(v.cutout_rgb, mask, v.supersample, pal, b["line_index"], 0.8,
+                            maps.inside, percentile=p, classified=maps.classified)
+         for p in (5.0, 50.0)}
+    assert b["traced_width_px"] == w[5.0] < w[50.0]      # the fringe makes the median wider
+    bad = tmp_path / "bad"
+    shutil.copytree(out, bad)
+
+    def as_median(r):
+        r["identity"]["rules"][WIDTH_PERCENTILE_RULE] = 50.0
+        t, m = r["trace"], r["mm_per_px"]
+        t["rules"][WIDTH_PERCENTILE_RULE] = t["width_percentile"] = 50.0
+        t["traced_width_px"], t["traced_width_mm"] = w[50.0], w[50.0] * m
+        t["grow_mm"] = max(0.0, (t["width_mm"] - w[50.0] * m) / 2)
+        t["grow_px"] = t["grow_mm"] / m
+        r["colors_id"] = colors_id(r["identity"])
+    _edit_record(bad, as_median)
+    with pytest.raises(ColorsError, match="other rule values than the registry"):
+        verify_colors(bad, sel, check_preview=False)
+
+
+@pytest.mark.parametrize("rule_id, update, message", [
+    (WIDTH_PERCENTILE_RULE, {"unit": "fraction"}, "must be in 'percentile', got 'fraction'"),
+    (BLUR_RULE, {"unit": "mm"}, "must be in 'px', got 'mm'"),
+    (WIDTH_PERCENTILE_RULE, {"default": 100.5}, "must be at most 100"),
+    (WIDTH_PERCENTILE_RULE, {"default": -1}, "finite and at least 0"),
+    (BLUR_RULE, {"default": math.nan}, "finite and at least 0"),
+])
+def test_a_trace_rule_in_another_unit_or_out_of_range_is_refused(rule_id, update, message):
+    from tdmg.colors import _trace_rule
+    rules = {**RULES, rule_id: RULES[rule_id].model_copy(update=update)}
+    with pytest.raises(ColorsError, match=re.escape(message)):
+        _trace_rule(rules, rule_id)
+    assert _trace_rule(RULES, rule_id) == float(RULES[rule_id].default)
+    with pytest.raises(ColorsError, match="not in the rules registry"):
+        _trace_rule({k: v for k, v in RULES.items() if k != rule_id}, rule_id)
+
+
+def test_a_bad_percentile_rule_refuses_the_trace_plan(tmp_path):
+    """The registry make_colors is given: a percentile above 100 is refused."""
+    bad = {**RULES, WIDTH_PERCENTILE_RULE: RULES[WIDTH_PERCENTILE_RULE].model_copy(
+        update={"default": 101})}
+    sel = write_sel(tmp_path / "sel", soft_cartoon(), SelectionSpec(keep_at=((30, 70),)))
+    cfg = tmp_path / "c.yaml"
+    cfg.write_bytes(TRACE_CONFIG)
+    with pytest.raises(ColorsError, match="must be at most 100"):
+        run(sel, tmp_path / "out", width_mm=11.0, config_path=cfg, rules=bad)
 
 
 def test_a_base_on_the_appended_line_is_refused(traced_appended, tmp_path):

@@ -149,6 +149,36 @@
       claim: "The owner's verdict on the prototype's look, judged by eye on a screen. A preference, not a measurement."
   notes: "In source pixels because the noise comes from the image's compression, not the print size. Not compared against other values: the README records no sweep of sigma. One image."
 
+- id: color.outline.trace_width_percentile
+  kind: hypothesis
+  summary: "Under `outlines: trace`, the percentile (numpy's, linear interpolation) of the traced line's ridge widths taken as its drawn width w. The line grows by e = max(0, (outline_width_mm - w x mm_per_px) / 2) on each side, so a lower percentile takes w from the thinner parts of the line and grows every part more."
+  unit: percentile
+  default: 5
+  range: [0.0, 100.0]
+  applies_to: {color: [C2]}
+  evidence:
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "w = 5th percentile: 10.0 px, e = 1.367 px; hat crop missing 0."
+      provenance: primary
+      validation: untested
+      claim: "Our own software measurement (no print) on one generated JPEG, roadie-holiday-ornament at 60 mm with extract 4 (run C): at the 5th percentile w is 10.0 px and e is 1.367 px, and no reference line point in the hat crop is missing."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "e = 1.37 px, from its fixed 10 px."
+      provenance: primary
+      validation: untested
+      claim: "The growth at the 5th percentile equals the approved prototype v2.py's growth (1.37 px from its fixed 10 px)."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "| C, extract 4 | 12.5 | 0.117 | 0.0046 | 23,265 of 106,336 / 36,158 of 157,752 |"
+      provenance: primary
+      validation: untested
+      claim: "At the median (the 50th percentile) on the same run, w is 12.5 px, e is 0.117 px, and 23,265 of 106,336 reference points in the hat crop are missing: the cleanup removed the hat's thinner lines."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "\"1) yes. Proceed to 2-7\""
+      provenance: unverified
+      validation: untested
+      claim: "The owner's verbatim approval (2026-12-02) of setting the growth from the thinnest 5% of the traced line, with 4 extracted colors for the job. A preference, not a measurement."
+  notes: "A hypothesis, so its evidence is marked untested (tests/test_rules.py), although the README's numbers are software measurements (no print). Tuned on one image (roadie-holiday-ornament, extract 4) to reproduce the approved prototype v2.py's growth; untested on other images, and the README records only the 5th and the 50th percentile. Lines drawn thinner than the 5th percentile of the traced line's width still grow by too little, and the cleanup can still remove them. Whether the grown line prints cleanly is untested."
+
 - id: color.lines.width
   kind: hypothesis
   summary: "Default width at which `thin_lines: widen` draws a thin line that lies inside one other color (a drawn line, such as the red lines on a brown turkey). The line is drawn on the smoothed fine map, after cleanup and smoothing. The config key line_width_mm overrides it."
