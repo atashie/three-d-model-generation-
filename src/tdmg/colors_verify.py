@@ -62,7 +62,7 @@ from tdmg.color_outline import (
     shade_pairs,
 )
 from tdmg.color_plan import FATES
-from tdmg.color_trace import BLUR_RULE, TRACE_METHOD
+from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, TraceMaps
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     ENVIRONMENT_KEYS,
@@ -160,7 +160,13 @@ class VerifiedColors:
     base_index: the base color's index. sigma_px and supersample: what smooth_labels needs
     to recompute the fine map. width_mm and mm_per_px: the scale the cleanup used.
     cutout_rgb: the selection's cutout (read-only), which the trace reads under outlines
-    trace (tdmg.color_trace.traced_fine).
+    trace (tdmg.color_trace.traced_fine). trace_maps: under outlines trace, the full-size
+    maps the rebuild (check 9) made for the trace block's width (tdmg.color_trace.trace_maps
+    on the selection's cutout and mask, the model's outline from model_region at the
+    plan's width and printer, the rebuilt palette, which equals the record's, and the
+    identity's blur, which equals the registry's), read-only; None otherwise. tdmg flat
+    --colors traces with them, so the full-size work is not repeated; they are what
+    traced_fine would make again from the same inputs.
     """
 
     record: dict
@@ -173,6 +179,7 @@ class VerifiedColors:
     width_mm: float
     mm_per_px: float
     cutout_rgb: np.ndarray | None = None
+    trace_maps: TraceMaps | None = None
 
 
 def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
@@ -272,7 +279,8 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
        line, which are code constants: changing them (or flat.smooth.sigma_px, which the
        preview's outer outline uses) makes every older plan fail, as it should, since such
        a plan was not made by this code. smoothing.vanished is checked only in form (final
-       palette entries).
+       palette entries). Under outlines trace the rebuild's full-size trace maps are
+       kept (VerifiedColors.trace_maps).
     The printer (checked first, with 2) is the profile the identity names, a known profile
     id; its nozzle must be the identity's, and settings.colors at most its palette cap.
     Settings must not be null, and the identity's methods must be SUPPORTED_METHODS (with
@@ -540,8 +548,8 @@ def _verify(colors_dir: Path, record: dict, selection_dir, check_preview: bool,
     _check_lines(record, settings, rules, mm_per_px)
     _check_trace(record, settings, rules, mm_per_px, opening_mm)
     sel = _check_selection(selection_dir, ident, inside)
-    _check_rebuild(record, labels8, sel, settings, width_mm, supersample, printer,
-                   registry)
+    maps = _check_rebuild(record, labels8, sel, settings, width_mm, supersample, printer,
+                          registry)
     labels = np.where(inside, labels8.astype(np.int32), OUTSIDE).astype(np.int32)
     labels.flags.writeable = False
     cutout = sel.cutout_rgb.view()
@@ -549,7 +557,7 @@ def _verify(colors_dir: Path, record: dict, selection_dir, check_preview: bool,
     return VerifiedColors(record=record, labels=labels, palette=palette,
                           settings=dict(settings), base_index=base_index, sigma_px=sigma,
                           supersample=supersample, width_mm=width_mm, mm_per_px=mm_per_px,
-                          cutout_rgb=cutout)
+                          cutout_rgb=cutout, trace_maps=maps)
 
 
 def _finite(v) -> bool:
@@ -1080,8 +1088,11 @@ def _without(record: dict, fields) -> dict:
 
 
 def _check_rebuild(record: dict, labels8: np.ndarray, sel, settings: dict, width_mm: float,
-                   supersample: int, printer: PrinterProfile, registry: dict) -> None:
-    """Check 9 of verify_colors: the plan rebuilt from the identity equals the record."""
+                   supersample: int, printer: PrinterProfile, registry: dict
+                   ) -> TraceMaps | None:
+    """Check 9 of verify_colors: the plan rebuilt from the identity equals the record.
+    Returns the rebuild's trace maps (build_colors' fourth value: None unless outlines
+    trace), once every comparison has passed."""
     ident_rules = record["identity"]["rules"]
     unknown = sorted(set(ident_rules) - set(registry))
     if unknown:
@@ -1092,9 +1103,9 @@ def _check_rebuild(record: dict, labels8: np.ndarray, sel, settings: dict, width
         raise ColorsError(f"this plan was made with other rule values than the registry's "
                           f"({', '.join(changed)}); remake it with the current rules")
     try:
-        rebuilt, _, rebuilt_labels = build_colors(sel, width_mm, settings, record["settings"],
-                                                  registry, printer, supersample,
-                                                  render=False)
+        rebuilt, _, rebuilt_labels, maps = build_colors(
+            sel, width_mm, settings, record["settings"], registry, printer, supersample,
+            render=False)
     except (ColorConfigError, ColorError, ColorsError, SmoothingError) as e:
         raise ColorsError(f"the plan cannot be rebuilt from its identity: {e}") from None
     if not np.array_equal(rebuilt_labels, labels8):
@@ -1122,6 +1133,7 @@ def _check_rebuild(record: dict, labels8: np.ndarray, sel, settings: dict, width
         if where is not None:
             raise ColorsError("colors.json's trace differs from the trace rebuilt from its "
                               f"identity at {where}")
+    return maps
 
 
 def _first_difference(got, want, path: str, exact: bool = False) -> str | None:

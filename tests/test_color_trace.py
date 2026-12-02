@@ -368,3 +368,44 @@ def test_a_bad_classified_map_is_refused(bad):
            "index": np.full_like(cls, len(PALETTE))}[bad]
     with pytest.raises(TraceError, match="classified"):
         traced_width_px(rgb, mask, S, PALETTE, LINE, 0.8, inside, classified=cls)
+
+
+@pytest.mark.parametrize("other", ["supersample", "blur_px", "palette_rgb", "transform"])
+def test_maps_made_with_other_values_are_refused(other):
+    # traced_fine compares the maps' recorded values with its own (check_maps).
+    h, w = 40, 60
+    rgb = soft_vline(h, w, 30.3, 3.0)
+    mask = np.ones((h, w), bool)
+    region, transform = _region_transform(h, w)
+    block = {"method": "traced-outline/1", "line_index": LINE, "blur_px": 0.8,
+             "grow_px": 1.0, "opening_px": 1.0}
+    made = {"supersample": S, "blur_px": 0.8, "palette_rgb": PALETTE,
+            "transform": transform}
+    if other == "supersample":
+        made["supersample"] = 2 * S
+    elif other == "blur_px":
+        made["blur_px"] = 0.9
+    elif other == "palette_rgb":
+        made["palette_rgb"] = PALETTE[::-1].copy()
+    else:
+        made["transform"] = {**transform, "x0_px": transform["x0_px"] + 1e-9}
+    maps = trace_maps(rgb, mask, made["supersample"], made["palette_rgb"], made["blur_px"],
+                      region, made["transform"])
+    assert maps.supersample == made["supersample"] and maps.blur_px == made["blur_px"]
+    assert not maps.palette_rgb.flags.writeable
+    fine = fine_of(np.zeros((h, w), np.int32))
+    with pytest.raises(TraceError, match=f"made with another {other} than this trace's"):
+        traced_fine(fine, S, block, cutout_rgb=rgb, mask=mask, region_mm=region,
+                    transform=transform, palette_rgb=PALETTE, maps=maps)
+
+
+def test_trace_maps_keep_copies_of_their_values():
+    h, w = 20, 30
+    rgb = soft_vline(h, w, 15.0, 3.0)
+    mask = np.ones((h, w), bool)
+    region, transform = _region_transform(h, w)
+    pal = PALETTE.copy()
+    maps = trace_maps(rgb, mask, S, pal, 0.8, region, transform)
+    pal[0] = (1, 2, 3)
+    transform["x0_px"] += 1.0
+    assert np.array_equal(maps.palette_rgb, PALETTE) and maps.transform != transform

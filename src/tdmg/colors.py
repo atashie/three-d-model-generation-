@@ -109,6 +109,7 @@ from tdmg.color_trace import (
     BLUR_RULE,
     TRACE_METHOD,
     TraceError,
+    TraceMaps,
     model_region,
     trace_maps,
     traced_fine,
@@ -713,8 +714,8 @@ def _make_colors(selection_dir, out_dir, width_mm, flags, config_path, rules, pr
     settings_block = resolved.as_record()
     settings_block["settings"], settings_block["sources"] = recorded_settings(
         settings_block["settings"], settings_block["sources"])
-    record, files, _ = build_colors(sel, width_mm, resolved.settings, settings_block,
-                                    rules, printer, supersample, render=True)
+    record, files, _, _ = build_colors(sel, width_mm, resolved.settings, settings_block,
+                                       rules, printer, supersample, render=True)
     try:
         data = record_text(record)
     except ValueError as e:
@@ -742,9 +743,12 @@ UNRENDERED_FIELDS = ("tdmg_version", "environment", "outputs", "regions_pixels_s
 
 def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: dict,
                  printer: PrinterProfile, supersample: int, *, render: bool
-                 ) -> tuple[dict, dict, np.ndarray]:
+                 ) -> tuple[dict, dict, np.ndarray, TraceMaps | None]:
     """A plan's record, output files and labels.png pixels (uint8, LABELS_OUTSIDE outside
-    the mask), in memory; nothing is read or written.
+    the mask), in memory; nothing is read or written. Fourth, under outlines trace only,
+    the full-size maps the trace read (tdmg.color_trace.trace_maps, read-only, made with
+    model_region's outline and the record's palette and blur), None otherwise:
+    verify_colors' rebuild hands them to tdmg flat --colors, which traces with them.
 
     sel: a read_selection result with the cutout. settings: the resolved settings;
     record_settings: their record form (settings, sources, config_sha256), stored as given.
@@ -966,7 +970,7 @@ def build_colors(sel, width_mm: float, settings, record_settings: dict, rules: d
         "environment": colors_environment() if render else None,
         "review": REVIEW,
     }
-    return record, files, labels8
+    return record, files, labels8, maps
 
 
 def line_rule(rules: dict, rule_id: str) -> float:

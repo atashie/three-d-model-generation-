@@ -404,10 +404,20 @@ def _classified(classified, shape: tuple[int, int], k: int) -> np.ndarray:
 class TraceMaps:
     """The full-size maps a trace reads, made once per command (trace_maps) and passed to
     traced_width_px and traced_fine. inside: bool, fine_inside's S. classified: the
-    classify_fine map. Both read-only. eq=False: compared by identity (numpy arrays)."""
+    classify_fine map. Both read-only. supersample, blur_px, palette_rgb (a read-only
+    copy) and transform (a copy of the dict): the values they were made with, which
+    traced_fine compares with its own before it uses them (check_maps). The cutout, the
+    mask and the region are not stored: the caller must pass the ones it made them from
+    (tdmg.colors and tdmg.colored_flat both read the plan's selection, and both make the
+    region with tdmg.flat.silhouette from the same values). eq=False: compared by identity
+    (numpy arrays)."""
 
     inside: np.ndarray
     classified: np.ndarray
+    supersample: int
+    blur_px: float
+    palette_rgb: np.ndarray
+    transform: dict
 
 
 def trace_maps(cutout_rgb, mask, supersample, palette_rgb, blur_px, region_mm,
@@ -418,11 +428,31 @@ def trace_maps(cutout_rgb, mask, supersample, palette_rgb, blur_px, region_mm,
     can do the same for its build. TraceError for any invalid argument."""
     s = _supersample(supersample)
     rgb, mask = _source(cutout_rgb, mask)
+    pal = _palette(palette_rgb).copy()
+    blur = _number("blur_px", blur_px)
     inside = fine_inside(region_mm, transform, mask.shape, s)
-    classified = classify_fine(rgb, mask, s, _palette(palette_rgb), _number("blur_px", blur_px))
-    inside.setflags(write=False)
-    classified.setflags(write=False)
-    return TraceMaps(inside=inside, classified=classified)
+    classified = classify_fine(rgb, mask, s, pal, blur)
+    for a in (inside, classified, pal):
+        a.setflags(write=False)
+    return TraceMaps(inside=inside, classified=classified, supersample=s, blur_px=blur,
+                     palette_rgb=pal, transform=dict(transform))
+
+
+def check_maps(maps: TraceMaps, supersample, blur_px, palette_rgb, transform: dict) -> None:
+    """TraceError unless maps were made with these values: the same supersample, blur_px
+    (as floats, exactly), palette_rgb (exactly) and transform (equal dicts, floats
+    exactly), so that maps made in one place cannot be used for a trace with other
+    values."""
+    if not isinstance(maps, TraceMaps):
+        raise TraceError(f"maps must be a TraceMaps, got {type(maps).__name__}")
+    differ = [name for name, same in (
+        ("supersample", maps.supersample == _supersample(supersample)),
+        ("blur_px", maps.blur_px == _number("blur_px", blur_px)),
+        ("palette_rgb", np.array_equal(maps.palette_rgb, _palette(palette_rgb))),
+        ("transform", maps.transform == dict(transform))) if not same]
+    if differ:
+        raise TraceError(f"the given trace maps were made with another {', '.join(differ)} "
+                         "than this trace's; they cannot be used for it")
 
 
 def traced_width_px(cutout_rgb, mask, supersample, palette_rgb, line_index, blur_px,
@@ -489,14 +519,17 @@ def traced_fine(fine, supersample, block: dict, *, cutout_rgb, mask, region_mm,
     flat --colors (tdmg.colored_flat), so both get the same map from the same inputs.
     maps: trace_maps(cutout_rgb, mask, supersample, palette_rgb, block["blur_px"],
     region_mm, transform) when the caller made them already (the result is the same; it
-    saves the full-size work); None makes them here. TraceError for a block of another
-    method or any invalid argument."""
+    saves the full-size work); None makes them here. Given maps must have been made with
+    this call's supersample, block["blur_px"], palette_rgb and transform (check_maps), or
+    TraceError. TraceError for a block of another method or any invalid argument."""
     if not isinstance(block, dict) or block.get("method") != TRACE_METHOD:
         raise TraceError(f"the trace block's method must be {TRACE_METHOD}")
     mask = np.asarray(mask, bool)
     if maps is None:
         maps = trace_maps(cutout_rgb, mask, supersample, palette_rgb, block["blur_px"],
                           region_mm, transform)
+    else:
+        check_maps(maps, supersample, block["blur_px"], palette_rgb, transform)
     return trace_line(fine, supersample, cutout_rgb=cutout_rgb, mask=mask,
                       inside=maps.inside, palette_rgb=palette_rgb,
                       line_index=block["line_index"], blur_px=block["blur_px"],

@@ -1,6 +1,7 @@
 """tdmg.colored_flat.make_colored_flat and `tdmg flat --colors`
 (docs/plans/2026-11-12-color-geometry.md, Decisions 1, 2, 9, 10 and Task 6)."""
 
+import dataclasses
 import hashlib
 import inspect
 import io
@@ -19,6 +20,7 @@ from PIL import Image
 from selection_fixtures import LINE_COLS, LINE_ROWS, lined_disc, roadie_like
 from typer.testing import CliRunner
 
+import tdmg.color_trace as ct
 import tdmg.colored_flat as cf
 from tdmg.checks import CheckResult, merge_exact
 from tdmg.cli import app
@@ -1198,3 +1200,117 @@ def test_a_groove_past_the_mask_edge_is_clipped_to_the_model(tmp_path):
         assert shapely.contains_xy(S.buffer(4 * grid + 1e-9), xy[:, 0], xy[:, 1]).all(), \
             b["name"]
     assert flat["lines"]["cut"] == 1 and flat["glue"]["built"] is False
+
+
+# --- traced outline (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 6) -------------
+
+
+@pytest.fixture(scope="module")
+def traced_build(tmp_path_factory):
+    """A trace plan (tests/test_colors.py's soft_cartoon with no pupil, so the line color
+    is appended, at TRACE_CONFIG) and its colored flat, with every trace_line call
+    (preview, then build) and every classify_fine call captured. Both stages reach
+    trace_line through tdmg.color_trace.traced_fine, which looks it up in the module, and
+    classify_fine through trace_maps (or trace_line without maps), the same way."""
+    from test_colors import TRACE_CONFIG, soft_cartoon
+    root = tmp_path_factory.mktemp("traced")
+    sel = write_sel(root / "sel", soft_cartoon(pupil=False),
+                    SelectionSpec(keep_at=((30, 70),)))
+    cfg = root / "c.yaml"
+    cfg.write_bytes(TRACE_CONFIG)
+    maps, classified = [], []
+    real_line, real_classify = ct.trace_line, ct.classify_fine
+
+    def line(*a, **k):
+        maps.append(real_line(*a, **k))
+        return maps[-1]
+
+    def classify(*a, **k):
+        classified.append(real_classify(*a, **k))
+        return classified[-1]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ct, "trace_line", line)
+        mp.setattr(ct, "classify_fine", classify)
+        plan = make_colors(sel, root / "colors", width_mm=11.0, flags=dict(NO_FLAGS),
+                           config_path=cfg, rules=RULES, printer=A1)
+        n_plan = len(classified)
+        rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=3.0)
+    # classified: the calls during make_colored_flat alone.
+    return plan, rec, root, maps, classified[n_plan:]
+
+
+def test_the_build_uses_exactly_the_previewed_fine_map(traced_build):
+    _, _, _, maps, _ = traced_build
+    preview, build = maps
+    assert np.array_equal(preview.fine, build.fine)
+    assert (preview.drawn_px, preview.grown_px, preview.cleaned_px) == \
+        (build.drawn_px, build.grown_px, build.cleaned_px)
+
+
+def test_the_build_reuses_the_verify_rebuilds_maps(traced_build):
+    # During make_colored_flat: one classification, verify_colors' rebuild's; the build
+    # adds none (it takes the rebuild's maps, VerifiedColors.trace_maps).
+    _, _, _, _, classified = traced_build
+    assert len(classified) == 1
+
+
+def test_a_trace_error_in_the_build_is_refused(traced_build, tmp_path):
+    _, _, root, _, _ = traced_build
+
+    def fail(*a, **k):
+        raise ct.TraceError("made up")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "traced_fine", fail)
+        with pytest.raises(ColoredFlatError, match=r"^outlines: trace: made up$"):
+            make_colored_flat(root / "sel", root / "colors", tmp_path / "out",
+                              thickness_mm=3.0)
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_trace_plan_verified_without_maps_is_refused(traced_build, tmp_path):
+    # A wiring fault (verify_colors keeps its rebuild's maps under trace) is refused, not
+    # repaired by making the maps again.
+    _, _, root, _, _ = traced_build
+    real = cf.verify_colors
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "verify_colors",
+                   lambda *a, **k: dataclasses.replace(real(*a, **k), trace_maps=None))
+        with pytest.raises(ColoredFlatError, match="verify_colors gave no trace maps"):
+            make_colored_flat(root / "sel", root / "colors", tmp_path / "out",
+                              thickness_mm=3.0)
+
+
+def test_the_traced_line_is_an_inlay_and_there_is_no_glue_route(traced_build):
+    plan, rec, root, maps, _ = traced_build
+    li = plan["trace"]["line_index"]
+    assert plan["trace"]["appended"] is True
+    bodies = {b["index"]: b for b in rec["bodies"] if b["route"] == "ams"}
+    assert li in bodies and bodies[li]["top_area_mm2"] > 0
+    assert rec["glue"]["built"] is False and "outlines: trace" in rec["glue"]["reason"]
+    assert rec["glue"]["reason"] == cf.TRACE_GLUE_NOT_BUILT
+    assert "parts.png" not in rec["outputs"]
+    assert not list((root / "out").glob("glue-*"))
+    assert rec["required_checks"] == sorted(cf.COLORED_REQUIRED_CHECKS - cf.GLUE_ONLY_CHECKS)
+    build = maps[1]
+    assert rec["trace"] == {
+        "method": plan["trace"]["method"], "line_index": li,
+        "line_hex": plan["trace"]["line_hex"],
+        "traced_width_mm": plan["trace"]["traced_width_mm"],
+        "grow_mm": plan["trace"]["grow_mm"], "drawn_px": build.drawn_px,
+        "grown_px": build.grown_px, "cleaned_px": build.cleaned_px}
+    assert rec["trace"]["drawn_px"] > 0
+
+
+def test_top_png_shows_the_line_where_regions_png_does(traced_build):
+    plan, _, root, _, _ = traced_build
+    line = tuple(plan["palette"][plan["trace"]["line_index"]]["rgb"])
+    top = _png(root / "out" / "top.png")
+    for row in (30, 50, 70):
+        assert tuple(top[row * P + 1, 60 * P + 1]) == line
+
+
+def test_a_record_without_trace_has_no_trace_block(tmp_path):
+    sel = write_sel(tmp_path / "sel")
+    write_plan(sel, tmp_path / "colors")
+    rec = make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
+    assert "trace" not in rec

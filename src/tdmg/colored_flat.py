@@ -41,6 +41,18 @@ make_colored_flat chains the pure steps and writes their outputs in make_flat's 
    mm (no body or color: a groove holds no plastic), which tdmg slice's F3.gap_open
    measures; F3.line_coverage does not. top.png shows the grooves in
    tdmg.colors.GAP_DISPLAY_RGB, a display color only.
+   Under outlines trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 6) the
+   drawn line is traced on the fine map right after smooth_labels, by the call the plan's
+   preview made (tdmg.color_trace.traced_fine) on the same inputs: the same fine map, the
+   plan's trace block (its values in pixels at the plan's scale, as the preview used
+   them), the selection's cutout and mask, the model's outline S and transform made here
+   (model_region makes them with the same silhouette call), and the final palette. The
+   full-size maps (S on the fine map and the classification) are verify_colors'
+   rebuild's (VerifiedColors.trace_maps), not made again. So the built line is the one
+   regions.png shows. The line is an inlay in its palette color like any other; the glue
+   route is not built (TRACE_GLUE_NOT_BUILT: a traced outline is unrealistic to glue on,
+   as a kept one), and the record's trace block gives the line's color, its traced width
+   and growth (the plan's), and the trace's counts.
 4. Checks (Decision 9): every per-body, per-plate and assembly check of ams_checks and
    glue_checks, F3.thin_regions per body of both routes (information, UNKNOWN, as in tdmg
    flat) and F6.slicer UNKNOWN per route, so the verdict here is always NOT CERTIFIED.
@@ -86,6 +98,7 @@ from tdmg.color_geometry import (
 )
 from tdmg.color_glue import glue_geometry
 from tdmg.color_lines import centre_line, cut_lines, paint_lines
+from tdmg.color_trace import TraceError, traced_fine
 from tdmg.colors import (
     GAP_DISPLAY_RGB,
     LINES_SMOOTH_RULE,
@@ -172,6 +185,10 @@ GLUE_NOT_BUILT = ("the plan keeps the outline (outlines: keep with an outline fa
                   "an outline band is drawn), and a kept outline is unrealistic to glue on "
                   "(owner decision, Task 7 review); for a glue print, use a plan made with "
                   "outlines: drop (tdmg colors --outlines drop)")
+# outlines trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 6).
+TRACE_GLUE_NOT_BUILT = ("the plan traces the outline (outlines: trace), and a traced outline "
+                        "is unrealistic to glue on, as a kept one (owner decision, Task 7 "
+                        "review); for a glue print, use a plan made with outlines: drop")
 # parts.png and top.png display only, not thresholds: a piece number is drawn in STRIP_TEXT
 # on a STRIP_BACKGROUND box with LABEL_PAD_PX of padding (at 1x, then enlarged like the
 # strip), and the number boxes and this module's swatches get a BORDER_PX frame in
@@ -606,10 +623,11 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     otherwise (so a keep plan with no family builds glue as usual). Nor is it built for a
     thin_lines widen plan with at least one drawn line that is in the model (a pixel it
     painted lies in the final cells of its color) (LINES_GLUE_NOT_BUILT), nor for a
-    thin_lines gap plan with at least one groove in the model (GAPS_GLUE_NOT_BUILT); the
-    reasons are joined when more than one holds. Then the record's glue section is {"built": false,
-    "reason", "report": null} ({"built": true,
-    "reason": null, "report": glue_geometry's report} otherwise), a warning says why, and
+    thin_lines gap plan with at least one groove in the model (GAPS_GLUE_NOT_BUILT), nor
+    for an outlines trace plan (TRACE_GLUE_NOT_BUILT; only such a record has a trace
+    block); the reasons are joined when more than one holds. Then the record's glue
+    section is {"built": false, "reason", "report": null} ({"built": true, "reason": null,
+    "report": glue_geometry's report} otherwise), a warning says why, and
     the verdict's required set leaves out GLUE_ONLY_CHECKS (record: required_checks).
 
     Refused with FlatError before anything is written (ColoredFlatError, a FlatError,
@@ -621,10 +639,10 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     the plan's printer; a printer with no multi-material unit; a selection that
     tdmg.flat.read_flat_selection refuses and a silhouette that tdmg.flat.silhouette
     refuses (plain FlatError); and a refusal of the geometry steps (ColorGeometryError,
-    ColorCheckError, SmoothingError). The checks that need no plan come first; the
-    printer's palette cap needs the plan's printer, so it comes after verify_colors. An
-    I/O failure while writing can leave a folder without colored.json, which must not be
-    used.
+    ColorCheckError, SmoothingError, and under outlines trace TraceError). The checks
+    that need no plan come first; the printer's palette cap needs the plan's printer, so
+    it comes after verify_colors. An I/O failure while writing can leave a folder without
+    colored.json, which must not be used.
 
     colorflat_id is the SHA-256 of colorflat_identity: the algorithm, the plan's
     colors_id, the selection's id and mask hash, and the params (width, thickness,
@@ -681,6 +699,17 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     no_glue = [] if plan.record["outline"]["keep_width"] is None else [GLUE_NOT_BUILT]
     # Under thin_lines widen or gap only (verify_colors: the block is there exactly then).
     lines = plan.record.get("lines")
+    # Under outlines trace only (verify_colors: the block is there exactly then; trace is
+    # never combined with widen or gap).
+    trace = plan.record.get("trace")
+    traced = None
+    if trace is not None:
+        no_glue.append(TRACE_GLUE_NOT_BUILT)
+        if plan.trace_maps is None:
+            # verify_colors keeps its rebuild's maps under trace; without them traced_fine
+            # would make them again, silently. A wiring fault, not a plan fault.
+            raise ColoredFlatError("outlines: trace: verify_colors gave no trace maps for a "
+                                   "trace plan")
     n_lines, line_width_px, unpainted, centres = 0, None, [], []
     try:
         _, transform, parts, cleaning = silhouette(mask, plan.width_mm, sigma, opening,
@@ -688,6 +717,15 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         region = shapely.union_all(parts)
         fine = smooth_labels(plan.labels, plan.sigma_px, plan.supersample).fine
         owner = None
+        if trace is not None:
+            # The preview's call on the preview's inputs (tdmg.colors.build_colors), with
+            # verify_colors' rebuild's full-size maps.
+            traced = traced_fine(fine, plan.supersample, trace, cutout_rgb=plan.cutout_rgb,
+                                 mask=mask, region_mm=region, transform=transform,
+                                 palette_rgb=np.array([p["rgb"] for p in plan.palette],
+                                                      np.uint8),
+                                 maps=plan.trace_maps)
+            fine = traced.fine
         if lines is not None:
             # line_width_mm (gap_width_mm) on the model's scale (image px), not the
             # plan's (width_px).
@@ -758,6 +796,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
             glue_result = glue_checks(glue, printer=profile, rules=rules)
     except (ColorGeometryError, ColorCheckError, SmoothingError, ColorError) as e:
         raise ColoredFlatError(f"the colored geometry was refused: {e}") from None
+    except TraceError as e:
+        raise ColoredFlatError(f"outlines: trace: {e}") from None
 
     hex_of = {p["index"]: p["hex"] for p in plan.palette}
     base = plan.base_index
@@ -868,6 +908,14 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
             "width_mm": lines["width_mm"],
             "width_px": line_width_px, "method": lines["method"],
             "centre_method": CENTRE_LINES_METHOD, "centre_lines": centres}}),
+        # Under outlines trace only: the traced line on the fine map. line_index, line_hex,
+        # traced_width_mm and grow_mm are the plan's trace block's; drawn_px, grown_px and
+        # cleaned_px are the trace's counts in fine pixels (tdmg.color_trace.Traced).
+        **({} if trace is None else {"trace": {
+            "method": trace["method"], "line_index": trace["line_index"],
+            "line_hex": trace["line_hex"], "traced_width_mm": trace["traced_width_mm"],
+            "grow_mm": trace["grow_mm"], "drawn_px": traced.drawn_px,
+            "grown_px": traced.grown_px, "cleaned_px": traced.cleaned_px}}),
         "bodies": body_rows,
         "model_3mf": {"file": MODEL_3MF, "palette": PALETTE_NAME,
                       "encoding": THREEMF_ENCODING, "object_name": THREEMF_OBJECT,
