@@ -1,8 +1,24 @@
 # A hanging hole for ornaments: design
 
-**Status:** the owner chose its form on 2026-12-01 (below). Not built yet. It is built
-after the traced outline (`docs/plans/2026-12-01-traced-outline-design.md`); the plan
-covers both.
+**Status:** **built** (2026-12-02), to plan
+`docs/plans/2026-12-01-traced-outline-and-hole.md` (Tasks 9-11), in commits 21201d7,
+f4633a6 and c56da11; docs and skill in the commit that adds this line. Not yet printed.
+The owner chose its form on 2026-12-01 (below).
+
+**Changed while building** (2026-12-02):
+- Item 2: the highest centre is computed exactly on the vertical, segment by segment
+  (plan, "Changed while building Task 9"), and the margin is one grid snap more:
+  `needed = R + wall + 2 x snap + vd`.
+- Item 2: a hole that fits only below the balance point is refused (plan question 9). The
+  "largest diameter that would fit" in the message is rounded down to 2 decimals, and
+  never named below `fdm.hole.min_diameter`.
+- Item 4: `regions.png` (the colors preview) shows no hole, because the hole is cut after
+  the colors; `top.png` is the first image with it. The status names the hole and its
+  `clearance_mm`, the plastic between the hole's edge and the model's edge (0.910 mm on
+  the job), not the centre's distance of 3.41 mm.
+- Item 5: the two checks are `F2.hole_diameter` (UNKNOWN when the thickness is outside the
+  rule's 2-6 mm depth range) and `F3.hole_wall`, measured on the built outline after the
+  grid, required only with a hole. The glue plates are not checked for the hole.
 
 ## The owner's words (2026-12-01)
 

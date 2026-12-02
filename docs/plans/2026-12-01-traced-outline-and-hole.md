@@ -117,6 +117,8 @@ false refusal at a sharp bend, never a missed groove); open, in STATUS.
 
 No commit.
 
+**Done (2026-12-01):** BASE is c7c72b2 (the design commit).
+
 ---
 
 ### Task 1: the rule `color.outline.trace_blur_px`
@@ -172,6 +174,8 @@ def test_trace_blur_rule_is_a_one_image_hypothesis_in_source_pixels():
 **Step 4:** run `uv run python scripts/gen_docs.py`, then `uv run pytest tests/test_rules.py tests/test_docs.py -q`. Expected: PASS.
 
 **Step 5: commit** `rules/color.yaml`, `docs/reference/rules.md`, `tests/test_rules.py` with the message: "Traced outline Task 1: the rule color.outline.trace_blur_px".
+
+**Done:** with Task 2 (see its note).
 
 ---
 
@@ -253,6 +257,8 @@ def test_colors_outlines_trace_is_a_valid_job_value(base):
 **Step 4:** run `uv run pytest tests/test_color_config.py tests/test_jobs.py tests/test_cli.py -q`. Expected: PASS. A test that lists `Outlines` values may need "trace" added: update it, and do not weaken it.
 
 **Step 5: commit** with the message "Traced outline Task 2: outlines: trace setting".
+
+**Done (2026-12-01):** Tasks 1 and 2 in one commit, 9c7c6ac.
 
 ---
 
@@ -491,6 +497,11 @@ If the placement test fails for the white|red case by more than one fine pixel, 
 
 **Step 5: commit** with the message "Traced outline Task 3: color_trace, the trace on the fine map".
 
+**Done (2026-12-01):** b835c2d. The supersample must be a power of two, so that the
+banded bicubic resize equals one resize of the whole image. One plan test changed its
+opening from 4.0 to 3.5: the grown lines were exactly the opening's width, which
+`open_mask` removes.
+
 ---
 
 ### Task 4: the plan step (outline handling and the line's palette entry)
@@ -568,6 +579,8 @@ Adapt the fixture names to the file. If no cartoon fixture exists there, import 
 **Step 4:** run `uv run pytest tests/test_color_outline.py tests/test_color_plan.py tests/test_color.py -q`. Expected: PASS.
 
 **Step 5: commit** with the message "Traced outline Task 4: trace in the outline step and the plan".
+
+**Done:** with Task 5 (see its note).
 
 ---
 
@@ -771,6 +784,16 @@ The monkeypatched preview test above is a weak check. The strong check, that pre
 
 **Step 5: commit** with the message "Traced outline Task 5: tdmg.colors/6, the trace block, preview and verify".
 
+**Done (2026-12-01):** Tasks 4 and 5 in one commit, ef4a487. Changed from the text above:
+w is not the family's `stroke_width_px` (its 90th percentile counts the blurred fringe
+tones: 4.0 px against a traced line of about 2.5 px on the test cartoon, so cleanup
+removed the whole line). It is the width of the traced line itself, on the fine map,
+before growth: at first its median (design item 3, "Changed while building"), and from
+Task 8 its 5th percentile. Review fixes: one distance transform per stroke-width call,
+the full-size maps built once per command, no width in the trace note, a rebuild tamper
+test, and `base` on an added line entry refused. drop, keep, widen and gap
+byte-identical to c7c72b2 (151 files); full suite 4098 passed, 15 skipped.
+
 ---
 
 ### Task 6: `tdmg flat --colors` builds the traced line
@@ -856,6 +879,12 @@ If `test_colors` cannot be imported from `test_colored_flat`, because tests are 
 
 **Step 5: commit** with the message "Traced outline Task 6: tdmg flat --colors builds the traced line".
 
+**Done (2026-12-01):** 3b9d4f6. `make_colored_flat` traces with the full-size maps that
+verify_colors' rebuild made (checked against the build's supersample, blur, palette and
+transform), so the build's fine map equals the preview's. drop, keep, widen and gap
+byte-identical to c7c72b2 (151 files); full suite 4103 passed, 15 skipped before the
+review fixes, and the task's tests after.
+
 ---
 
 ### Task 7: byte identity of drop, keep, widen and gap against BASE
@@ -889,6 +918,9 @@ Expected: identical, exit 0.
 
 **Step 4: commit** the script, with the message "Traced outline Task 7: drop, keep, widen and gap byte-identical to BASE". The output folder stays outside the repo.
 
+**Done (2026-12-01):** 938240e. "compared 213 files against c7c72b2: 0 differ";
+`library verify roadie-drop`: identical, exit 0.
+
 ---
 
 ### Task 8: trace on the real job (scratch, read-only from `jobs/`)
@@ -909,6 +941,23 @@ Expected: identical, exit 0.
 4. **Stop and report to the controller** with crop paths. If the look clearly differs from `v2.py`'s (missing or bleed several times the README's) or the time is too long, the controller asks the owner before Task 9.
 
 **Commit** the script and the README addendum, with the message "Traced outline Task 8: measured on roadie-holiday-ornament".
+
+**Done (2026-12-02):** 9d4bb3a. The stop condition was hit: with w at the median of the
+traced line (12.5 px at `extract: 4`), e was 0.12 px and the cleanup removed the hat's
+thinner lines (hat crop: 23,265 of 106,336 points missing). The owner chose to set the
+growth from the thinnest 5% of the traced line, with 4 extracted colors: "1) yes.
+Proceed to 2-7". New rule `color.outline.trace_width_percentile` (5, hypothesis,
+untested), in the colors identity and the trace block (`width_percentile`); the method is
+`traced-outline/2`. Built and measured on the job (`extract: 4`): w = 10.0 px, e =
+1.367 px (the approved prototype's 1.37 px), no line point missing; the colors stage about
+2 minutes; the 3 mm model builds in about 4.5 minutes, peak about 3 GB, NOT CERTIFIED
+before slicing (F6.slicer UNKNOWN, F3.thin_regions UNKNOWN on all 4 bodies, information
+only). With 6 colors, the brown fringe stays as a 5th color and the plan is not ready;
+with it merged into red, the 3 mm build was refused for pinch points (a known issue, not
+pursued). The numbers and times are in the evidence README's addendum; it also records
+that only the line is painted (question 2). drop, keep, widen and gap byte-identical
+to c7c72b2 (213 files); full suite 4125 passed before the review fixes, and the 617
+affected tests after.
 
 ---
 
@@ -1060,6 +1109,15 @@ The constant 2.1 in the match assumes the margins are tiny (grid about 1e-6 mm).
 
 **Step 5: commit** with the message "Hanging hole Task 9: place_hole on the vertical through the balance point".
 
+**Done (2026-12-02):** 21201d7. Built differently from the method above (see "Changed
+while building Task 9" near the top): the highest valid centre is computed exactly, from
+closed-form intervals on the vertical, one per boundary segment, not from a negative
+buffer; the margin is `needed = R + wall + 2 x snap + vd`. The no-fit message names the
+largest diameter that fits, rounded down to 2 decimals, and never names one below
+`fdm.hole.min_diameter` ("no hole of at least 2 mm (fdm.hole.min_diameter) fits there").
+On `roadie-holiday-ornament` at 60 mm, a 5 mm hole centres at source px (1107.1, 427.2),
+with 0.910 mm of plastic to the edge; the largest that fits is 8.40 mm.
+
 ---
 
 ### Task 10: the `hole_mm` setting (job, CLI and command)
@@ -1124,6 +1182,9 @@ In `tests/test_job_runner.py`, follow the existing pattern that checks `_run_col
 **Step 4:** run `uv run pytest tests/test_jobs.py tests/test_job_runner.py tests/test_colored_flat.py tests/test_cli.py tests/test_make_print_skill.py -q`. Expected: PASS.
 
 **Step 5: commit** with the message "Hanging hole Task 10: colored_flat.hole_mm, --hole-mm".
+
+**Done (2026-12-02):** f4633a6. A job.yaml without `hole_mm` loads as null (no hole).
+Outputs without a hole byte-identical to c7c72b2 (213 files).
 
 ---
 
@@ -1274,6 +1335,28 @@ Expected: PASS.
 
 **Step 5: commit** with the message "Hanging hole Task 11: the hole in every body, colored.json, checks, top.png, status".
 
+**Done (2026-12-02):** c56da11. Changed from the text above:
+- The status sentence is "The model has a D mm hanging hole (C mm of plastic to the
+  edge).", with C the hole block's `clearance_mm`: the plastic between the hole's edge
+  and the model's edge (0.910 mm on the job), not the centre's distance (3.41 mm). The
+  library card's Size section adds "A hanging hole, D mm (colored.json)."
+- `tdmg slice` refuses a hole block with a missing, extra or invalid key, or one that
+  disagrees with `identity.params.hole`.
+- The slicer test does not assert that the whole model's `F3.printed_connectivity`
+  PASSes: on the multicolor test plan it FAILs on the colored-skin layers with or
+  without a hole (the known edge-to-edge warning). It checks each tool's
+  `F3.printed_connectivity` (PASS) and, on the layers below the skin, that the printed
+  parts and holes match the model's one for one, the hole among them.
+- The glue plates' verdict does not require the hole checks: nothing checks a glue
+  piece's hole edge (an open gap).
+- The colors preview (`regions.png`) shows no hole; `top.png` is the first image with it.
+
+On `roadie-holiday-ornament` (traced, `extract: 4`, 3 mm, 5 mm hole): both hole checks
+PASS; the verdict before slicing is NOT CERTIFIED (F6.slicer UNKNOWN; F3.thin_regions
+UNKNOWN on all 4 bodies, information only). Full suite 4207 passed before the review
+fixes; the affected tests and the slicer hole test after. Outputs without a hole
+byte-identical to c7c72b2 (213 files).
+
 ---
 
 ### Task 12: the whole suite and byte identity again
@@ -1285,6 +1368,17 @@ Expected: PASS.
 5. Run `CI=true GITHUB_ACTIONS=true uv run pytest tests/test_cli.py tests/test_colored_flat.py -q -k "hole or trace"` (Rich output under CI).
 
 No commit unless something is fixed (each fix starts with a failing test).
+
+**Done (2026-12-02), at c56da11, nothing fixed:**
+- `ruff check .`: clean. `pytest -q`: 4218 passed, 16 skipped.
+- Slicer tests (`-m slicer`, both pinned slicers): 10 passed.
+- `compare_drop_keep_bytes.py c7c72b2`: 213 files compared, 0 differ.
+- CI mode (`CI=true GITHUB_ACTIONS=true`, `-k "hole or trace"` in `test_cli.py` and
+  `test_colored_flat.py`): 32 passed.
+- `library verify roadie-drop`: not identical. Only `slice.json` differs, because it
+  records `environment.platform`, and the PC's Windows build changed from 10.0.26200 to
+  10.0.26300 (an OS update since Task 7). That field is not treated as volatile. This is
+  an open question for `docs/STATUS.md`, not a code regression.
 
 ---
 
@@ -1322,6 +1416,11 @@ uv run python scripts/gen_docs.py --check && uv run python scripts/evidence_inve
 The controller updates `docs/STATUS.md` (item 11, next steps), then runs `evidence_inventory.py` again after STATUS has settled.
 
 **Commit** with the message "Traced outline and hole Task 13: docs, skill, designs marked built".
+
+**Done (2026-12-02):** this commit. The guide's three sections, both attribute pages, the
+two design notes, the make-print skill (steps 6 to 8), both designs marked built, and
+these notes. Pipeline specifics item 2 of `color-multi.md` (not item 5) is the outlines
+step. `docs/STATUS.md` is the controller's.
 
 ---
 

@@ -84,6 +84,41 @@ approved 2026-11-12, "approved"):
 - The owner opened the real Roadie `model.3mf` in Bambu Studio: "1) yes. 2) yes. 3) yes"
   (in place, filaments assignable, it slices). The owner assigns filaments there.
 
+**The traced outline** (`outlines: trace`;
+[design](../plans/2026-12-01-traced-outline-design.md),
+[plan](../plans/2026-12-01-traced-outline-and-hole.md), built 2026-12-02; record
+[`2026-12-01-traced-outline/`](../../research/verification/2026-12-01-traced-outline/README.md)):
+- **Why:** on `roadie-holiday-ornament`, a generated JPEG with a dark line along every
+  border, `keep` left gaps and bled. Owner: "the image on the right has some missing
+  borders as well as some borders that \"bleed over\" too much. Border lines should be
+  smooth, as the are on teh original image" (2026-12-01).
+- **Trace is a style choice:** a third value of `outlines`, never a side effect; `drop`
+  stays the default, and plans without it are byte-identical to before. The owner
+  approved the look on a prototype (`v2.py`): "vamazing work, the new image looks great.
+  Make sure you update all relevant documentaiton and skills with these learnings, then
+  let's proceed" (2026-12-01).
+- **A trace plan has no glue version,** as a kept outline has none (the owner's 2026-11-12
+  decision above).
+- **Only the line is painted** over the smoothed fine map; the other borders stay as
+  smoothing makes them (plan question 2, controller, 2026-12-01).
+- **The line color is a palette color** (question 1): it reuses the final entry with the
+  core's color if there is one (on the ornament the dark green, which the owner loads as
+  black filament: the owner asked for a black outline), and otherwise is added as the
+  last entry with count 0. It counts toward `colors`.
+- **The cutout's outside is filled before the blur** (question 3): each pixel outside the
+  mask takes its nearest mask pixel's color, so the blur draws no false dark rim.
+- **The model's outline S and the plan's scale** (question 5): the line is clipped and
+  cleaned inside S from `tdmg.flat.silhouette`, and every width is at the plan's scale,
+  so `regions.png` equals the build.
+- **Refused combinations** (question 6): `trace` with `thin_lines: widen` or `gap`, and
+  `trace` with no outline family or no thin pixel in it.
+- **The growth comes from the 5th percentile of the traced line's width** (rule
+  `color.outline.trace_width_percentile`). Not the family's `stroke_width_px` (its 90th
+  percentile counts the fringe tones; changed at plan Tasks 4-5), and not the median,
+  with which the hat's thinner lines were lost (plan Task 8). Asked whether the growth
+  should be set from the thinnest 5% of the traced line, with 4 extracted colors for the
+  job, the owner answered "1) yes. Proceed to 2-7" (2026-12-02).
+
 ## Review findings that still constrain the code
 
 - `verify_colors` must rebuild, not just re-hash. Before the fix, a plan could be made
@@ -105,12 +140,15 @@ approved 2026-11-12, "approved"):
 - PrusaSlicer's 3MF volume differs from the palette sum by −1.23 to +0.25 mm³, not
   explained.
 - The color rules rest on two images; only 4-color plans are measured.
+- The two trace rules rest on one image; no traced line has been printed, and trace on
+  photos is untested.
 
 ## Records
 
 - [`research/verification/2026-11-11-color-palette/`](../../research/verification/2026-11-11-color-palette/README.md),
   [`2026-11-12-color-geometry/`](../../research/verification/2026-11-12-color-geometry/README.md),
-  [`2026-11-12-color-3mf/`](../../research/verification/2026-11-12-color-3mf/README.md).
+  [`2026-11-12-color-3mf/`](../../research/verification/2026-11-12-color-3mf/README.md),
+  [`2026-12-01-traced-outline/`](../../research/verification/2026-12-01-traced-outline/README.md).
 - Docs: [color-multi](../print-types/attributes/color-multi.md) and "Color plans" in the
   [pipeline guide](../guide/pipeline-and-gate.md).
 

@@ -429,6 +429,8 @@ before any geometry is built.
    such as a pupil stay (`color.outline.keep_area_width_ratio`). With `outlines: keep`
    the lines are redrawn as one even band, `outline_width_mm` wide (default
    `color.outline.keep_width`, 0.5 mm), along the drawing's lines and the outer edge.
+   With `outlines: trace` the outline pixels go as under `drop`, and the line is traced
+   later, on the fine map (step 7).
 3. It applies the merges you chose (`merge`). It flags likely shade pairs
    (`color.shade.max_hue_diff_deg`, `color.shade.min_chroma`) but never merges them
    itself.
@@ -442,12 +444,14 @@ before any geometry is built.
    and they are now drawn (`widen`) or cut as grooves (`gap`) on the smoothed fine map,
    after cleanup and smoothing, so cleanup's `flat.sliver.opening_width` does not erase
    them.
+7. Under `outlines: trace` only (see "Traced outline" below): the drawn line is traced
+   from the image on the smoothed fine map, thickened evenly, and cleaned up there.
 
 **Settings:** command-line flags override a YAML file given with `--config`, and the file
 overrides the rules and the printer profile. Unknown keys and values are refused. The
 keys are `colors` (the most colors in the final palette; default 4, the AMS lite's
-slots), `extract`, `edges`, `base` (`auto` is the largest color), `outlines`,
-`outline_color` (`auto`, `none`, or a list of extraction indices such as `[3]`), `merge` (a list of
+slots), `extract`, `edges`, `base` (`auto` is the largest color), `outlines` (`drop`,
+`keep` or `trace`), `outline_color` (`auto`, `none`, or a list of extraction indices such as `[3]`), `merge` (a list of
 `[from, into]` extraction indices), `outline_width_mm`, `thin_lines` (`remove`, `widen`
 or `gap`), `line_width_mm` and `gap_width_mm`. The last six are config-file keys only;
 there is no flag for them. For example:
@@ -499,6 +503,50 @@ notice: `note: KEY is set but unused: it applies only under thin_lines MODE, ...
 tdmg job set NAME colors.thin_lines=gap colors.gap_width_mm=0.41
 ```
 
+**Traced outline** (`outlines: trace`; design
+`docs/plans/2026-12-01-traced-outline-design.md`, built 2026-12-02). This is for a
+drawing with a dark line along every color border, in a JPEG or a generated image. There,
+`keep` misplaces the line: the soft edges of the JPEG give blend tones of their own, so
+the band has gaps or bleeds. Under `trace`:
+- The colors stage runs as under `drop`, so `labels.png` holds no line.
+- `outline_color` picks the line as under `keep` (`auto` or a list). The line color is
+  the core's: the darkest member of the outline family.
+- On the fine map, after smoothing, the cutout is blurred (`color.outline.trace_blur_px`,
+  0.8 source px, against JPEG noise) and upsampled bicubically. Each fine pixel inside the
+  model's outline S takes the nearest of the final colors and the line color, in CIELAB.
+  The pixels that take the line color are the drawn line.
+- The line is grown on each side by e = max(0, (W − w × mm_per_px) / 2). W is
+  `outline_width_mm` (default `color.outline.keep_width`, 0.5 mm). w is the traced line's
+  own width at the percentile `color.outline.trace_width_percentile` (5), so w comes from
+  the thinnest parts of the line. Every line grows by the same amount, so joins and ends
+  stay smooth.
+- Only the line is painted over the fine map. The other borders stay as smoothing made
+  them.
+- Then every color is opened at `flat.sliver.opening_width` on the fine map. Pixels the
+  opening removes take the color of the nearest kept pixel. A color strip narrower than
+  the opening between two lines (a pointed feather tip) becomes line.
+- All widths use the plan's scale (`mm_per_px`), so the preview and the model trace the
+  same line.
+
+The line color is a palette color and counts toward `colors`. If a final color already
+has the core's color (for example a pupil that the drop kept), the line uses that entry.
+Otherwise the line is added as the last palette entry, with count 0, because it has no
+pixel in `labels.png`.
+
+Refused: `trace` with `thin_lines: widen` or `gap`; an empty outline family
+(`outline_color: none`, or `auto` that finds none); a family with no thin pixel; a plan
+in which no fine pixel inside the model takes the line color; and `base` set to an added
+line entry (it has no area). `outline_width_mm` must be above the 0.4 mm opening, as
+in every mode.
+
+Lines drawn thinner than w still grow by too little, and the opening can still remove
+them. On `roadie-holiday-ornament` (60 mm, `extract: 4`): w is 10.0 px (0.393 mm) and e
+is 1.367 px (0.054 mm), the approved prototype's growth, and no drawn-line point is
+missing (`research/verification/2026-12-01-traced-outline/README.md`, addendum). The
+colors stage takes about 2 minutes there. With `extract: 6`, a brown fringe color stays
+as a 5th color and the plan is not ready; that plan with the brown merged into red was
+refused at 3 mm for pinch points (a known issue, not pursued).
+
 **Outputs:** `labels.png` (the region map), `regions.png` (the preview) and the record
 `colors.json`, whose `colors_id` hashes every input and setting. The preview shows the
 image, the extracted colors with their indices and flags, and the final regions.
@@ -508,6 +556,12 @@ image, the extracted colors with their indices and flags, and the final regions.
   filament), with a legend row (`gap (no plastic), N lines, W mm (thin_lines: gap)`).
 - In both, `labels.png` stays the cleaned map without the lines; `tdmg flat --colors`
   draws or cuts them from the record. The command prints the same legend row.
+- Under `trace`, the preview shows the traced fine map, the same map that `tdmg flat
+  --colors` builds. The line's palette row says `traced line`, or `traced line (not in
+  labels.png)` for an added entry. A legend row gives the line's color, w (in px and mm)
+  and its percentile, e, W and the opening (`traced line #RRGGBB: width ... (outlines:
+  trace); untested in print`), and the command prints it too. `labels.png` is the drop
+  plan's map, without the line.
 
 **The record under `widen` or `gap`:** the schema is `tdmg.colors/5` (a `remove` plan
 keeps `tdmg.colors/4`, byte for byte as before). `methods.lines` names the line method
@@ -520,6 +574,15 @@ in pixels, its ridge (the centre line, in half pixels), and whether it is drawn
 block also has `mode: "gap"` (absent means widen) and `cut_after` in place of
 `drawn_after`. `verify_colors` checks the block and rebuilds it with the rest of the
 plan, so a gap record never passes as a widen one, or the reverse.
+
+**The record under `trace`:** the schema is `tdmg.colors/6`, and `methods.trace` is
+`traced-outline/2`. The identity adds three rules: `color.outline.trace_blur_px`,
+`color.outline.trace_width_percentile` and `flat.smooth.sigma_px` (which sets the
+outline S that the line is clipped to). The `trace` block holds the values the trace
+runs with: `line_index`, `line_hex`, `core` (its extraction index), `appended`,
+`traced_width_px` (w), `width_percentile`, `traced_width_mm`, `width_mm` (W), `grow_mm`
+and `grow_px` (e), `blur_px`, `opening_px`, the three rules' values, and notes.
+`verify_colors` rebuilds the block and computes w again; it must be the same exactly.
 
 **Exit codes:** 0 means the plan is ready. 1 means the files are written but more colors
 remain than `colors` allows; choose merges from the preview and run again. A plan that is
@@ -539,13 +602,15 @@ results differ is refused too; the owner-image results are measured on the Windo
 **Not proven:** the plan's color rules are untested hypotheses set from two images (the
 line rules from one), except `color.lines.gap_width`. That one rests on a single print:
 `roadie-thanksgiving` with `thin_lines: widen` at 0.41 mm, face up, whose lines came out
-as grooves. No plan with `thin_lines: gap` has been printed. The prints from color plans
-are listed on the [C2 attribute page](../print-types/attributes/color-multi.md).
+as grooves. No plan with `thin_lines: gap` has been printed. The two trace rules were
+set on one image (`roadie-holiday-ornament`), and no traced line has been printed: how a
+0.5 mm black line between colors prints on the A1 is untested. The prints from color
+plans are listed on the [C2 attribute page](../print-types/attributes/color-multi.md).
 
 ## Colored bodies (`tdmg flat --colors`, 2026-11-12)
 
-`tdmg flat SELECTION_DIR --colors COLORS_DIR --thickness-mm T --out DIR` turns a ready
-color plan into solid bodies (attribute page:
+`tdmg flat SELECTION_DIR --colors COLORS_DIR --thickness-mm T --out DIR [--hole-mm D]`
+turns a ready color plan into solid bodies (attribute page:
 [C2 one body per filament](../print-types/attributes/color-multi.md)).
 
 **What it reads and refuses:** the selection folder and a `tdmg colors` folder made from
@@ -558,6 +623,9 @@ it. It checks the plan with `verify_colors` first. It refuses, and writes nothin
   `flat.smooth.sigma_px`, so the model uses it too;
 - a `--thickness-mm` that is not above `color.skin.depth_mm` (0.6 mm), so that there is
   base material under every inlay;
+- a `--hole-mm` that is not a finite number of at least `fdm.hole.min_diameter`
+  (2.0 mm), and a hanging hole that cannot be placed (see "The hanging hole" below);
+  `--hole-mm` without `--colors` is a usage error (exit 2);
 - an `--out` folder that is not new or empty.
 
 **What it builds:**
@@ -590,6 +658,58 @@ it. It checks the plan with `verify_colors` first. It refuses, and writes nothin
     line's centre line in model mm (points and edges, its plan item and host; under
     `widen` also its color). `tdmg slice` measures these (next section). `top.png` shows
     grooves in the preview's magenta.
+- **A traced outline** (`outlines: trace`): the line is traced on the model's own fine
+  map, right after smoothing, by the same call the preview made, on the same inputs
+  (verify_colors' rebuild hands over the full-size maps it made). So the model has the
+  line that `regions.png` shows. The line is an inlay in its palette color, like any
+  other color. A trace plan gets **no glue version**: a traced outline is unrealistic to
+  glue on, as a kept one is. `colored.json` gets a `trace` block: `method`,
+  `line_index`, `line_hex`, `traced_width_mm` and `grow_mm` (the plan's), and the
+  trace's counts in fine pixels (`drawn_px`, `grown_px`, `cleaned_px`).
+
+**The hanging hole** (`--hole-mm D`; in a job, `colored_flat.hole_mm`; design
+`docs/plans/2026-12-01-hanging-hole-design.md`, built 2026-12-02). A round hole through
+the whole model, to hang it from a string or a ribbon. There is no default diameter: the
+owner gives the number. Without it there is no hole, and every record and file is as
+before.
+- **Where:** on the vertical line (image up) through the balance point, as high as the
+  hole fits. The balance point is the area centroid of the model's outline S. This
+  assumes the same thickness and plastic everywhere; the colored skin is only 0.6 mm
+  deep. The balance point may lie outside the model (between the legs, say); the line
+  only has to cross the model.
+- **How high:** the centre is the highest point on that line whose distance to every
+  edge of S is at least needed = R + wall + 2 × snap + vd. R is the hole polygon's outer
+  radius, wall is `fdm.wall.min_thickness` (0.9 mm), snap is how far the storage grid
+  can move an edge, and vd covers float rounding. This is computed exactly: for each
+  edge segment, the part of the line within `needed` of it is one interval, in closed
+  form. The hole is a regular 32-sided polygon whose inscribed circle, after the grid,
+  still holds a circle of diameter D.
+- **Refused, with nothing written:** when the line does not cross the model; when the
+  hole fits nowhere on it ("... the largest that fits there is X mm", with X rounded
+  down to 2 decimals, or "no hole of at least 2 mm (fdm.hole.min_diameter) fits there");
+  and when it fits only below the balance point, where the model would hang upside down.
+  The hole is never moved off the line.
+- **Cut:** the hole is cut from S after the colors are placed and before the bodies are
+  built. So every body of both routes (the base and each inlay, and the glue pieces) has
+  it, and no outline ring is drawn around it ("Plain hole", the owner's choice).
+- **Record:** `colored.json` gets a `hole` block (only with a hole): `method`
+  (`balance-vertical/1`), `diameter_mm`, `segments`, `apothem_mm`, `circumradius_mm`,
+  `centre_mm` and `centre_px`, `balance_point_mm` and `balance_point_px`, `needed_mm`
+  (the centre's distance to the edge that was required), `clearance_mm` (measured: the
+  plastic between the hole's edge and the model's edge), the two rules' values, `line`
+  and `notes`. `identity.params.hole` holds the diameter, the segments and the two rule
+  values, so the hole is part of `colorflat_id`.
+- **Preview and status:** `top.png` shows the hole as background (the grey checker) and
+  adds a legend row: "hanging hole: D mm through, centre (x, y) mm, C mm of plastic to
+  the edge (fdm.wall.min_thickness 0.9 mm)". `regions.png` shows no hole: the hole is cut
+  after the colors, so `top.png` is the first image with it. `tdmg job status` adds to
+  the print line: "The model has a D mm hanging hole (C mm of plastic to the edge)."
+  The library card's Size section adds "A hanging hole, D mm (colored.json)."
+- **On `roadie-holiday-ornament`** (60 mm, traced, `extract: 4`, 3 mm thick, 5 mm hole):
+  the centre is in the hat, at source px (1107.1, 427.2), with 0.910 mm of plastic to
+  the edge (the centre is 3.41 mm from the edge); the largest hole that fits there is
+  8.40 mm. Both hole checks PASS. `make_colored_flat` took about 4.5 minutes, with a peak
+  of about 3 GB.
 
 **Outputs:** `ams-base.stl` and `ams-color-<i>-<rrggbb>.stl` (one per inlay color),
 `model.3mf` (the same AMS bodies as one multicolor 3MF: one object with one closed shell
@@ -616,13 +736,29 @@ The glue version gets `F4.glue_partition`,
 is information only (UNKNOWN) and `F6.slicer` is UNKNOWN, so the verdict is always NOT
 CERTIFIED.
 
+With a hanging hole, the AMS version gets two more checks. Both are measured on the
+built model's outline, after the storage grid, and both are required only when there is
+a hole:
+- **`F2.hole_diameter`:** twice the distance from the hole's centre to its edge (the
+  largest circle about the centre that the built hole holds), against
+  `fdm.hole.min_diameter` (2.0 mm). That rule holds only for a hole 2 to 6 mm deep. The
+  hole goes through the model, so its depth is the thickness: a model thinner than 2 mm
+  or thicker than 6 mm makes this check UNKNOWN, with the value still recorded. Then no
+  face can be PRINTABLE; the owner may still choose to print.
+- **`F3.hole_wall`:** the thinnest plastic between the hole and any other edge of the
+  model, against `fdm.wall.min_thickness` (0.9 mm).
+- Both FAIL if the hole is not in the built model.
+
+The glue plates are not checked for the hole: a glue piece's hole edge is not measured
+(an open gap).
+
 **Exit codes:** as for `tdmg flat`, with `DIR/colored.json` for `DIR/flat.json`. 0 means
 the files are written and no check FAILed; 1 means they are written and a check FAILed;
 2 means an input or I/O error. An I/O failure while writing can leave a folder without
 `colored.json`; do not use such a folder.
 
 **What to open:** `top.png`, and compare it with the plan's `regions.png`: the colors
-should match. Then open `model.3mf` in your slicer (Bambu Studio was checked) and give
+should match. A hanging hole shows in `top.png` only. Then open `model.3mf` in your slicer (Bambu Studio was checked) and give
 each color a filament; `palette.json` lists which part is which color. The OrcaSlicer
 CLI does not assign them from the file. For the glue version, open `parts.png`: each glue piece has a number, and
 the legend lists the pieces per color, the folds and the leftovers. Check that the pieces
@@ -659,6 +795,10 @@ as an R1 part. It prints nothing.
 **Refused, with nothing written:**
 - no `colored.json`, another schema or algorithm, or an identity that does not match
   `colorflat_id`;
+- a `required_checks` that is not the set `tdmg flat --colors` gives for the record's
+  glue section and hanging hole; a `hole` block without `identity.params.hole`, or the
+  reverse; a `hole` block with a missing, extra or invalid key, or whose diameter and
+  segments are not the identity's;
 - any listed file (STL, `model.3mf`, `palette.json`, PNG) missing or changed since
   `tdmg flat --colors`;
 - AMS STLs that, read back as the gate reads them, do not match `model.3mf`;
@@ -810,7 +950,9 @@ every glue plate is PRINTABLE; the message names the plates that block it.
 
 **Verdicts:** one per face and one per glue plate. A face is PRINTABLE only if every
 required check passes: the colored record's AMS checks, the checks above and
-`F6.portability`. A required check that FAILs quarantines that G-code
+`F6.portability`. With a hanging hole, the AMS checks a face inherits include
+`F2.hole_diameter` and `F3.hole_wall` (previous section). The glue plates' verdicts do
+not require them. A required check that FAILs quarantines that G-code
 (`plate_1.gcode.failed`). An UNKNOWN does not quarantine it, but the verdict is NOT
 CERTIFIED.
 
@@ -884,6 +1026,14 @@ all four are **PRINTABLE**, with warnings. The numbers are the slicer's.
 
 Records: `research/verification/2026-11-13-color-slicing/` (`README.md`,
 `owner-slices-task7.txt`, `owner-review.txt`).
+
+**A holed model, sliced** (the slicer test `tests/test_color_slice.py`,
+`test_a_holed_model_slices_face_up_with_the_real_slicer`, on the test plan with a hole):
+both hole checks PASS face up. The whole model's `F3.printed_connectivity` FAILs on the
+test plan's colored-skin layers with or without a hole: it is the known edge-to-edge
+warning. So the test judges the hole by each tool's `F3.printed_connectivity`, which
+must PASS, and by the layers below the skin, where only the base prints: there the
+printed parts and holes must match the model's one for one, the hole among them.
 
 **Not proven:** one multicolor plan has been printed, Roadie with the outline dropped,
 from Bambu Studio's own slice of `model.3mf`: smeared face up, good face down by the

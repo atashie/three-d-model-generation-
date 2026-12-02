@@ -38,6 +38,31 @@ width and thickness, and gate the written STL. The multicolor version
 - **Exit codes:** 0 no check failed, 1 a check failed (files written), 2 input or setup
   error. A folder without `out/flat.json` is incomplete, because an I/O failure can happen
   in the middle of a write.
+- **The hanging hole** (`colored_flat.hole_mm`, multicolor only for now;
+  [design](../plans/2026-12-01-hanging-hole-design.md),
+  [plan](../plans/2026-12-01-traced-outline-and-hole.md), built 2026-12-02). The owner's
+  words on `roadie-holiday-ornament` (2026-12-01): "Hole through the hat place straight
+  through the bird's balance point so the ornament hangs level; this may not be the
+  highest part of the hat"; for what it hangs from, "Ribbon"; then "5 mm (Recommended)"
+  and "Plain hole".
+  - **A plain round hole on the balance vertical:** on the vertical line through the
+    area centroid of the model's outline, as high as it fits with
+    `fdm.wall.min_thickness` to every edge, never moved off the line. It is cut after
+    the colors are placed, with no outline ring around it.
+  - **No default diameter:** the owner gives the number (5 mm for a ribbon on the
+    ornament). Unset means no hole, and records stay byte-identical.
+  - **Not above the balance point is refused** (plan question 9): the model would hang
+    upside down. The message names both heights.
+  - **Two checks, required only with a hole** (question 10): `F2.hole_diameter` and
+    `F3.hole_wall`, measured on the built outline after the grid and inherited by each
+    `tdmg slice` face. The glue plates are not checked for the hole (an open gap).
+  - **Depth condition** (question 8): `fdm.hole.min_diameter` holds for a hole 2 to 6 mm
+    deep, so outside that thickness `F2.hole_diameter` is UNKNOWN (as the rule's notes
+    require). The owner is told this when asked for the thickness.
+  - **Exact placement** (changed while building Task 9, 2026-12-02): the plan's negative
+    buffer was not conservative (GEOS rounds its fillet step), so the valid centres are
+    computed exactly on the line, segment by segment, with the margin
+    R + wall + 2 × snap + vd.
 - **Roadie's roughness (open):** the owner said "oddie is perfect, roadie is close but
   still a bit too rough. But this is fine for now" (2026-11-10). Options, untested: a
   per-image `--smooth-px`, or a better source image.

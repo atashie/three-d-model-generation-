@@ -253,8 +253,10 @@ uv run tdmg job set NAME colors.width_mm=60
    Say what the default is and what each option changes:
    - **Outlines** (`colors.outlines`): `drop` (the default) gives the drawn outline's
      pixels to the nearest other color; `keep` prints the outline as an even band
-     (`colors.outline_width_mm`, default from the rules). A plan with the outline kept has
-     no glue version. `colors.outline_color` is `auto`, `none` or a list of color numbers.
+     (`colors.outline_width_mm`, default from the rules); `trace` traces the drawn line
+     from the image and thickens it evenly (see "A drawn outline along every border"
+     below). A plan with the outline kept or traced has no glue version.
+     `colors.outline_color` is `auto`, `none` or a list of color numbers.
    - **Merges** (`colors.merge`): fold one color into another, for example a shade into
      its main color. The code flags likely shade pairs but never merges them itself.
    - **Number of colors** (`colors.colors`): at most the printer's palette (4 on the A1's
@@ -318,16 +320,43 @@ uv run tdmg job set NAME colors.width_mm=60
    `roadie-holiday-ornament` (2026-12-01) every keep setting either left gaps (up to
    2.3% of the drawn line) or bled (2.6–23.5% of the band), with lumps at joins, and the
    owner rejected it: "Border lines should be smooth, as the are on teh original image".
+   - **Offer `colors.outlines=trace`** for such an image, when the owner wants the line
+     printed. It traces the line from the image itself, at the fine scale, and thickens
+     every line evenly to at least `colors.outline_width_mm` (default 0.5 mm). Lines
+     stay smooth and in place. Built 2026-12-02
+     (`docs/plans/2026-12-01-traced-outline-design.md`).
+   - Find the line's color number in `regions.png` (the extracted colors' list) and set
+     `colors.outline_color` to it. Set `colors.extract` to the number of colors including
+     the line, so the soft fringe between the line and a color does not become a color of
+     its own. On `roadie-holiday-ornament`, `extract: 4` worked and the line was color 1;
+     with 6, a brown fringe stayed as a 5th color and the plan was not ready. Check the
+     line's number again after changing `extract`: the numbers can change.
+
+     ```bash
+     uv run tdmg job set NAME colors.outlines=trace colors.extract=4 "colors.outline_color=[1]"
+     uv run tdmg job run NAME --slicer-dir artifacts/tools/orcaslicer-2.5.0 --prusaslicer-dir artifacts/tools/prusaslicer-2.9.7
+     ```
+
+   - What `regions.png` shows: the traced line, exactly as it will be built. The line's
+     palette row says "traced line" ("traced line (not in labels.png)" when it was added
+     as a color of its own). A legend row gives the line's width as traced, how much it
+     was thickened per side, and the least width. The line is one of the colors, so it
+     takes an AMS slot.
+   - Say what is lost: a color narrower than 0.4 mm between two lines becomes line (on
+     the ornament, the pointed red feather and tail tips), and a line drawn much thinner
+     than the rest may still be cleaned away. A plan with a traced line has no glue
+     version. Printing a line this thin is untested.
    - Check before showing: crops of source | plan at the thinnest lines (a hat, a small
      ring), not only the whole picture. Measure missing and bleed with
-     `research/verification/2026-12-01-traced-outline/border_diff.py`.
-   - What works today: `colors.extract` set to the number of colors including the line,
+     `research/verification/2026-12-01-traced-outline/measure_trace.py` (it reads the
+     job only and writes to a new folder outside the repository). It is written for
+     `roadie-holiday-ornament`: line color 1, 60 mm, and that image's crop centres.
+     For another job, copy it to the scratchpad and change those. Missing should be 0
+     or close to it.
+   - Without trace: `colors.extract` set to the number of colors including the line,
      and `colors.outline_color=none`. The line is then an ordinary color, smooth and in
      place, but cleanup removes every part narrower than 0.4 mm (there: the hat and
      pom-pom outlines).
-   - Planned: `colors.outlines=trace`, which traces the line from the image at the fine
-     scale and thickens every line evenly to the printable width
-     (`docs/plans/2026-12-01-traced-outline-design.md`). Not built yet.
 4. If the plan is not ready (more colors than allowed), the status says so. Ask the
    owner which colors to merge. Set what they choose and run again:
 
@@ -348,7 +377,30 @@ uv run tdmg job set NAME colors.width_mm=60
    uv run tdmg job set NAME colored_flat.thickness_mm=3
    ```
 
-**Waits for the owner:** each style choice, and that the colors are right, in their words.
+   **For an ornament, or anything that hangs,** ask whether it needs a hanging hole, and
+   what it will hang from. Ask for the hole's diameter in mm; there is no default. As a
+   guide: a string or a wire hook needs about 3 mm, a ribbon about 5 mm (the owner chose
+   5 mm for a ribbon on `roadie-holiday-ornament`). Then set it:
+
+   ```bash
+   uv run tdmg job set NAME colored_flat.hole_mm=5
+   ```
+
+   Tell the owner:
+   - The hole goes on the vertical line through the model's balance point, as high as
+     it fits with 0.9 mm of plastic (`fdm.wall.min_thickness`) to every edge, so the
+     model hangs level. That may not be the highest point of the model. The hole is
+     plain: no outline ring around it.
+   - If it does not fit there, the build stops and names the largest diameter that fits.
+     It also stops if the hole fits only below the balance point (the model would hang
+     upside down). Ask the owner for a new number; do not pick one.
+   - The check `F2.hole_diameter` holds only for a hole 2 to 6 mm deep, and the hole goes
+     through the model. So a thickness below 2 mm or above 6 mm makes it UNKNOWN, and
+     the verdict NOT CERTIFIED. Say this when you ask for the thickness.
+   - Holes print slightly smaller than drawn; how much on the A1 is untested.
+
+**Waits for the owner:** each style choice, that the colors are right, in their words,
+the thickness, and the hole's diameter if it hangs.
 
 ## Step 7: build and slice
 
@@ -365,6 +417,10 @@ Show the owner what was built:
 - single color: `jobs/NAME/flat/outline.png`;
 - multicolor: `jobs/NAME/colored_flat/top.png` (compare it with `colors/regions.png`),
   and `parts.png` for the glue version.
+- with a hanging hole: point at the hole in `top.png` (it shows the grey checker
+  background). Its legend row gives the diameter, the centre and the plastic to the
+  edge. `regions.png` has no hole: the hole is cut after the colors, so `top.png` is the
+  first image that shows it.
 
 ## Step 8: explain the verdict and how to print
 
@@ -386,6 +442,10 @@ Show the owner what was built:
      mirror, so the picture reads correctly when the print is turned back over.
    - The owner slices in Bambu Studio and prints from there. tdmg's own G-code is for
      checking only; it is not for printing.
+   - **With a hanging hole,** the status's print line ends: "The model has a D mm hanging
+     hole (C mm of plastic to the edge)." C is the plastic between the hole's edge and
+     the model's edge (about 0.91 mm on the ornament), not the distance from the hole's
+     centre.
 3. Give absolute paths to every file the owner needs.
 
 **Waits for the owner:** the print. They tell you when they have printed it and how it
@@ -500,7 +560,7 @@ OK to commit.
 - **The verdict is NOT CERTIFIED:** name each failed or unknown check and what it means
   for the print. Offer the options that stay inside the pipeline:
   - change a choice the owner controls (size, thickness, face, outlines, merges, edges,
-    thin lines) and run again;
+    thin lines, the hole's diameter) and run again;
   - make a variant as a new job;
   - stop here.
 

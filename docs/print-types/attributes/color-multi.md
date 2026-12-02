@@ -30,6 +30,11 @@ clearance strip). Part 2, prints of owner plans, has begun.
 - `thin_lines` (built 2026-11-19 to 2026-11-30): thin lines drawn inside one color are
   removed (the default), widened, or cut as grooves (`gap`). See Pipeline specifics,
   step 6.
+- `outlines: trace` (built 2026-12-01 to 2026-12-02): a drawn outline along every color
+  border, in a JPEG or a generated image, is traced from the image on the fine map and
+  thickened evenly to a printable width. See Pipeline specifics, step 2.
+- A hanging hole (`colored_flat.hole_mm`, built 2026-12-02): a round hole through the
+  model, on the vertical through its balance point. See step 2, the bodies.
 
 On the owner's four plans, face up is PRINTABLE, with warnings. One owner plan has been
 printed on the AMS, from Bambu Studio's own slice: Roadie, outline dropped, smeared face
@@ -60,6 +65,18 @@ geometry. The steps, all deterministic:
      areas, such as a pupil, stay.
    - `outlines: keep` redraws the drawing's own lines as one even band of
      `outline_width_mm`, plus a band along the outer edge.
+   - `outlines: trace` gives the outline's pixels away as `drop` does, then traces the
+     line from the image after smoothing (step 5), on the fine map: the cutout is blurred
+     (`color.outline.trace_blur_px`) and upsampled, and each fine pixel inside the model
+     takes the nearest final color or the line color. The line is grown evenly on each
+     side, from w, its own width at the 5th percentile
+     (`color.outline.trace_width_percentile`), to at least `outline_width_mm` where it
+     was drawn that wide. Then every color is opened at `flat.sliver.opening_width` on
+     the fine map, so a color strip narrower than that between two lines becomes line.
+     The line color is a palette color: an existing final color with the core's color,
+     or an entry added at the end with no pixel in `labels.png`. `trace` is refused with
+     `thin_lines: widen` or `gap`, and when there is no outline family or no line to
+     trace.
 3. **Merges:** the owner's `merge: [[from, into], ...]`, by the extraction index shown
    in the preview. Likely shade pairs are flagged, never merged automatically.
 4. **Cleanup:** regions too thin or too small to print go to a neighbour color, as R1
@@ -100,7 +117,11 @@ the rules; see the [pipeline guide](../../guide/pipeline-and-gate.md). A `widen`
 `gap` plan's record is `tdmg.colors/5`, with a `lines` block: each line found, its color
 and host, its ridge (centre line), and `drawn` (widen) or `cut` (gap, with `mode:
 "gap"`), with the reason when not. A `remove` plan's record stays `tdmg.colors/4`, byte
-for byte as before the setting existed.
+for byte as before the setting existed. A `trace` plan's record is `tdmg.colors/6`, with
+a `trace` block (method `traced-outline/2`): the line's color and palette index, w
+(`traced_width_px`, `traced_width_mm`, `width_percentile`), W, the growth (`grow_px`,
+`grow_mm`), the blur and the opening. Its `regions.png` shows the traced line, exactly as
+it is built, with a legend row; `labels.png` is the drop plan's map, without the line.
 
 **Step 2, the bodies:** `tdmg flat SELECTION_DIR --colors COLORS_DIR --thickness-mm T
 --out DIR` (design: [the step 2 plan](../../plans/2026-11-12-color-geometry.md)). It first
@@ -134,6 +155,21 @@ The silhouette is R1's, made by the same code and clipped to the image box.
   remove`. `colored.json`'s `lines` block gives each line's or groove's centre line in
   model mm (`centre_lines`), which `tdmg slice` measures (step 4), and `top.png` shows
   grooves in magenta.
+- **A traced outline** (`outlines: trace`): the line is traced again on the model's fine
+  map by the same call as the preview, on the same inputs, so the model has exactly the
+  line `regions.png` shows. The line is an ordinary inlay in its color. A trace plan gets
+  the AMS version only: a traced outline is unrealistic to glue on, as a kept one is.
+  `colored.json`'s `trace` block gives the line's color, w, the growth and the trace's
+  pixel counts.
+- **A hanging hole** (`--hole-mm D`, or `colored_flat.hole_mm` in a job; no default): a
+  round through-hole of diameter D on the vertical line through the balance point (the
+  area centroid of the model's outline), as high as it fits with
+  `fdm.wall.min_thickness` of plastic to every edge. It is cut after the colors are
+  placed, so every body has it and no outline ring is drawn around it. If it does not
+  fit, nothing is written, and the message names the largest diameter that fits. It is
+  recorded in `colored.json` (`hole`) and shown in `top.png` (not in `regions.png`).
+  Details: [G1 flat](geometry-flat.md) and the
+  [pipeline guide](../../guide/pipeline-and-gate.md).
 
 All 2-D geometry is snapped to a storage grid, a power of two in mm chosen so that every
 grid point is a float32 number; writing the STL therefore moves no x or y coordinate. Each
@@ -293,7 +329,15 @@ skin strip on 2026-11-15 and skipped the clearance strip. Record:
 - `color.outline.thin_share`: when a color counts as outline.
 - `color.outline.keep_area_width_ratio`: which wide areas of the outline color stay
   under `drop`.
-- `color.outline.keep_width`: the default width of the kept outline.
+- `color.outline.keep_width`: the default width of the kept outline, and under `trace`
+  the default least width W of the traced line.
+- `color.outline.trace_blur_px` (0.8 source px): under `trace`, the blur of the cutout
+  before the line is traced, against JPEG noise.
+- `color.outline.trace_width_percentile` (5): under `trace`, the percentile of the
+  traced line's widths taken as its width w, which sets the growth.
+- `fdm.hole.min_diameter` and `fdm.wall.min_thickness`: with a hanging hole, the
+  smallest hole and the least plastic around it (see [G1 flat](geometry-flat.md)). Both
+  are empirical values from published design guidelines, untested on our A1.
 - `color.shade.max_hue_diff_deg` and `color.shade.min_chroma`: when two colors are
   flagged as a shade pair.
 - `flat.sliver.opening_width` and `flat.island.min_square_side`: the cleanup limits,
@@ -313,7 +357,8 @@ skin strip on 2026-11-15 and skipped the clearance strip. Record:
   `gap`.
 
 All of these are untested hypotheses, except where noted. The color rules rest on two
-images, and the line rules on one (`roadie-thanksgiving`). The three step 2 rules are
+images, the line rules on one (`roadie-thanksgiving`), and the two trace rules on one
+(`roadie-holiday-ornament`). The three step 2 rules are
 starting values the owner approved; the minimum piece side has no source. The skin depth
 is calibrated (see "Calibration needed"). `color.lines.gap_width` is empirical,
 calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as grooves.
@@ -324,12 +369,15 @@ calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as g
 |---|---|---|---|
 | Too many colors for the AMS | Shading or outlines give extra colors | The record's `ready` flag; exit 1 | Merge flagged shade pairs, or raise `colors` if the setup has more slots |
 | Outline left on some edges only | Cleanup removes only the thinnest parts of a line | The owner's preview review | `outlines` is an explicit choice: drop removes it everywhere; keep redraws it as one even band along every line, with small breaks where lines meet (cleanup removed 1.7% of Roadie's band and 0.3% of Oddie's at 0.5 mm) |
+| Drawn border lines with gaps, or bleeding into the colors, in a JPEG or a generated image | The JPEG's soft edges are blend tones that become colors of their own; `keep` redraws the band along the ridge of the pixels it calls outline, so it misses parts of the line or takes the blend edges (on `roadie-holiday-ornament`, every keep setting: up to 2.3% of the line missing, or 2.6–23.5% of the band bleeding) | The owner's review of `regions.png`, with crops at the thinnest lines; missing and bleed measured by `research/verification/2026-12-01-traced-outline/measure_trace.py` | `outlines: trace`: it traces the line from the image itself on the fine map (there: no line point missing at `extract: 4`) |
+| Thin parts of a traced line lost (`outlines: trace`) | A part drawn thinner than w (the 5th percentile of the traced line's width) grows by too little, and the fine-map opening removes it; with w at the median, the hat's thinner lines were lost | The legend row (w and e) and crops of `regions.png` | Accept it, print larger, or a wider `outline_width_mm` |
+| A traced plan with an extra fringe color (`outlines: trace`) | The blend tone between the line and a color is extracted as its own color and stays under drop (on `roadie-holiday-ornament` with `extract: 6`, a brown fringe: 5 colors, not ready) | The record's `ready` flag; brown strips in `regions.png` | `extract: 4` there; merging the brown into red was refused at 3 mm for pinch points (a known issue) |
 | A wanted dark area disappears | `drop` treats it as outline | The preview; the record lists the kept areas | `outlines: keep`, or report the image so the rule can be checked |
 | A small colored detail is lost | It is below the printable size, or a wide kept outline covers it | The record's cleanup counts; the fate `band` in the extraction list | Print larger (a larger `--width-mm`), or a narrower `outline_width_mm` |
 | Gaps or overlaps between colors | Each color smoothed on its own | One shared smoothing of all borders (by construction) | None needed |
 | The wrong filament in a slot | The file names colors, not slots | The palette in the preview and record; the file names and `top.png`'s legend | Assign spools in the slicer from the palette |
 | A color is missing from the glue version | All its regions are too small for a piece, so they were folded | A warning in the record and the command's output; `parts.png` lists the color as "no pieces (all folded)" | Print larger, or use the AMS version |
-| No glue version at all | The plan keeps a drawn outline | The command prints "glue: not built" with the reason | Make the plan with `outlines: drop` |
+| No glue version at all | The plan keeps or traces a drawn outline | The command prints "glue: not built" with the reason | Make the plan with `outlines: drop` |
 | A glue piece does not drop in, or sits loose | The printer's error differs from `color.glue.clearance_mm` | `F4.glue_fit` checks the model only, not the print | Print the clearance strip (`tdmg strip`) and record each fit in `results-template.md`; the rule is then set from it (plan Decision 5) |
 | The clearance strip is NOT CERTIFIED | On the base plate, a piece of infill inside the part does not touch the other beads in the bead model (2 of 15 layers, measured 2026-11-14); the outer edge and the holes are sliced as modelled | `F3.printed_connectivity` (required); the record's `known_failures` note gives this run's layers | Owner decision (2026-11-14): keep the FAIL and print it anyway. `tdmg strip` exits 0 for this failure alone; any other required FAIL exits 1 |
 | The accepted base plate note hides a split plate | The `known_failures` note counts printed parts; it does not size them (Codex review 2026-11-14, finding 2) | None: the note's `limit` says so, and `tdmg strip` says this run's parts are counted, not sized | Owner decision (2026-11-14, "Not now"): no sizing; the limit stays stated |
@@ -355,7 +403,8 @@ calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as g
   the same. So hand edits to them are refused, even with the hashes updated. The plan must
   be ready. Not rebuilt: the preview (`regions.png`, only hashed), and these, which are
   checked in form only: the software versions, the settings' sources and config hash, and
-  the colors that vanished in smoothing.
+  the colors that vanished in smoothing. Under `trace`, the `trace` block is rebuilt too,
+  and w must come out the same exactly.
 - **Step 2 (exists):** every body is read back from its STL bytes and gets the F1
   topology checks and its own `F2.export_matches_geometry`.
   - **AMS:** `F4.color_partition` (the inlays, the base top and, under `thin_lines:
@@ -371,11 +420,18 @@ calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as g
     piece, grown by the clearance less a derived rounding margin, lies inside its pocket;
     it reports the smallest gap); `F2.fits_build_volume` and `F5.triangles` per plate (the
     base, and each color).
+  - **With a hanging hole** (AMS, required only then): `F2.hole_diameter` (the built
+    hole's inscribed diameter against `fdm.hole.min_diameter`; UNKNOWN when the
+    thickness, the hole's depth, is outside the rule's 2 to 6 mm) and `F3.hole_wall`
+    (the thinnest plastic between the hole and any other edge, against
+    `fdm.wall.min_thickness`). Both are measured on the built outline, after the
+    storage grid.
   - `F3.thin_regions` per body is information only (UNKNOWN), and `F6.slicer` is UNKNOWN
     in `colored.json`. So that record's verdict is always NOT CERTIFIED; `tdmg slice`
     replaces `F6.slicer` with measured checks.
 - **Step 4 (exists):** `tdmg slice` on the colored folder. Each face sliced requires:
-  - the colored record's AMS checks;
+  - the colored record's AMS checks (with a hanging hole, the two hole checks among
+    them; the glue plates do not require them);
   - `F2.orca_input_matches_bodies`: `orca-input.3mf` is exactly the writer's bytes, and
     lib3mf reads each part back as its body's gated mesh, on its own filament;
   - `F6.color_changes`: each layer's tools are its bodies, each tool prints in one run
@@ -414,6 +470,8 @@ calibrated by one print: `widen` strips at 0.41 mm, face up, which came out as g
 - The smallest piece a person can glue (`color.glue.min_piece_side_mm`).
 - Whether a 0.5 mm kept outline prints cleanly. The slicer already skips the thin
   interior lines (step 4).
+- Whether a traced line (`outlines: trace`, about 0.5 mm, black between colors) prints
+  cleanly. Nothing traced has been printed.
 - Whether OrcaSlicer's flush amounts give clean colors. They are the slicer's, measured
   and not tuned.
 - Thin drawn lines. `color.lines.gap_width` (0.41 mm) is calibrated by one print only:
@@ -460,6 +518,17 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
   the owner's print of `roadie-thanksgiving` at 0.41 mm, and the software runs of
   `F3.line_coverage` and `F3.gap_open` on that job:
   [the thin-line print record](../../../research/verification/2026-11-22-thin-line-print/README.md).
+- The traced outline: the design
+  [traced outline](../../plans/2026-12-01-traced-outline-design.md) (the owner's words
+  and the dead ends); the `keep` measurements, the prototypes, the built trace measured on
+  `roadie-holiday-ornament` and the owner's choice of the 5th percentile:
+  [the traced outline record](../../../research/verification/2026-12-01-traced-outline/README.md)
+  and its addendum. The rules `color.outline.trace_blur_px` and
+  `color.outline.trace_width_percentile` cite it.
+- The hanging hole: the design
+  [hanging hole](../../plans/2026-12-01-hanging-hole-design.md) and the
+  [plan](../../plans/2026-12-01-traced-outline-and-hole.md) (with the placement change
+  made while building Task 9).
 
 ## Open gaps
 
@@ -505,3 +574,13 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
 - Empty spots between parts of the subject are not filled. No evidence shows a need yet.
 - The color changes and the flush and prime-tower waste are measured from the slicer's
   G-code only, not on a print.
+- `outlines: trace` has not been printed: how a 0.5 mm black line between colors prints
+  on the A1 is untested (the 0.41 mm red lines of `roadie-thanksgiving` did not print;
+  those were lines inside one color). It was measured on one generated JPEG; on photos
+  (`roadie-mural`) it is untested. It cannot be combined with `thin_lines: widen` or
+  `gap` yet.
+- Outline-kept plans can FAIL face down (above); whether a traced plan does too is not
+  yet measured on an owner plan.
+- The glue plates are not checked for a hanging hole: the hole is cut in the glue bodies
+  too, but nothing measures a glue piece's hole edge, and the glue verdict does not
+  require the hole checks.

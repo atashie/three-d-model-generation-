@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-01 (`thin_lines: gap` built, reviewed and pushed (46b958a); Task 6 docs for remove, widen and gap; `roadie-mural` paused; new job `roadie-holiday-ornament`, paused for a traced outline and a hanging hole).
+**Last updated:** 2026-12-02 (`outlines: trace` and `colored_flat.hole_mm` built and reviewed, Tasks 1-13 of `docs/plans/2026-12-01-traced-outline-and-hole.md`, not yet pushed; Codex review and the `roadie-holiday-ornament` rerun next).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -285,7 +285,8 @@ has been measured with calipers, and strength is not judged.
       "untested in print" for widen.
     - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
 
-11. **`roadie-holiday-ornament`, paused 2026-12-01 for two features.** A Christmas-ornament
+11. **`roadie-holiday-ornament`: both features built (2026-12-02), not yet pushed; Codex
+    review, then the rerun with the owner, are next.** A Christmas-ornament
     Roadie (R2, 60 mm, the same width as the other Roadies; thickness not set). Source: a
     generated JPEG (generator "gemini"), Roadie in a Santa hat on a brown disc; the owner
     wants "only the bird.", the outline black, and "a small \"hole\" to loop string or an
@@ -302,7 +303,22 @@ has been measured with calipers, and strength is not judged.
       (`colored_flat.hole_mm`, here 5 mm for a ribbon; a plain round through-hole on the
       vertical through the balance point, as high as fits with `fdm.wall.min_thickness`
       to the edge; on this job it lands in the hat). Owner's choices recorded there.
-    - **Next:** one plan for both features, then build, review, and rerun the job.
+    - **Built** to plan `docs/plans/2026-12-01-traced-outline-and-hole.md`, Tasks 1-13,
+      each with spec and quality reviews: traced outline 9c7c6ac..9d4bb3a, hanging hole
+      21201d7, f4633a6, c56da11. Task 12: 4218 passed, 16 skipped; slicer tests 10
+      passed; drop, keep, widen, gap and no-hole outputs byte-identical to c7c72b2 (213
+      files).
+    - **Changed on the way (owner, 2026-12-02: "1) yes. Proceed to 2-7"):** the line's
+      growth is set from the 5th percentile of the traced line's width (rule
+      `color.outline.trace_width_percentile`), not its median, which lost the hat's thin
+      lines; the job will use `colors.extract=4` (with 6, a brown fringe is a 5th color).
+      On a copy of the job, this reproduces the approved prototype (no line point
+      missing) and the 3 mm model with a 5 mm hole builds; both hole checks PASS, 0.91 mm
+      of plastic to the edge. Colors stage about 2 min, model build about 4.5 min, peak
+      about 3 GB.
+    - **Next:** Task 14 (Codex review), push, then Task 15 with the owner: set
+      `outlines: trace` and `extract: 4`, confirm the colors, ask the thickness (the
+      hole check needs 2-6 mm), set `colored_flat.hole_mm=5`, build and slice.
     - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is
       an ordinary color, smooth and in place, but parts under 0.4 mm are cleaned away.
 
@@ -327,6 +343,10 @@ R1's `F2.export_matches_geometry` checks only bounds and volume (see
 | Oddie shape acceptance and desired Roadie depth/form | Not settled. The extracted Roadie is a flat-backed relief; do not silently convert it to a full figurine |
 | May a `kind: hypothesis` rule's evidence be `validation: measured` when it is a software measurement (Codex widen-lines review, findings 1.7/2.5/3.2)? Today `tests/test_rules.py` requires `untested` | Not answered; repo-wide, not changed |
 | The kept outline band (`outline_width_mm`) and cleanup's opening use the plan's scale, not the model's after silhouette smoothing (Codex widen-lines 1.2; lines are fixed) | Not answered; pre-existing, left as is |
+| `tdmg library verify roadie-drop` now reports `slice/slice.json` differing: slice.json records `environment.platform`, which is not a volatile field, and Windows updated (10.0.26200 → 26300) after it last matched (Task 7, 2026-12-01). Should the platform be a recorded cause rather than a difference? | Found 2026-12-02; not changed |
+| `tdmg.color_slicing`'s groove reach (color_slicing.py:843-846) uses the negative-buffer chord argument that Task 9's review showed GEOS can break: the reach can be up to about 0.6% too small (a false refusal at a sharp bend, never a missed groove). Divide by cos(1.5·π/(4·QUAD_SEGS)) to fix | Found 2026-12-02; not changed |
+| A holed plan's glue plates do not require the hole checks, so nothing checks the glue pieces' hole edge (Task 11 review) | Open; no glue plan with a hole yet |
+| `outlines: trace` with 6 colors and the brown merged into red was refused at 3 mm ("2 pinch points remain"); the chosen extract-4 plan builds | Known issue, not pursued |
 
 ## Owner decisions, in short
 

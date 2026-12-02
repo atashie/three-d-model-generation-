@@ -1,9 +1,12 @@
 # A traced outline for soft-edged drawings: design
 
-**Status:** the look was approved by the owner on 2026-12-01, on a prototype ("vamazing
-work, the new image looks great. Make sure you update all relevant documentaiton and
-skills with these learnings, then let's proceed"). Not built yet. The plan comes after
-the owner approves this design.
+**Status:** **built** (2026-12-02), to plan
+`docs/plans/2026-12-01-traced-outline-and-hole.md`, in commits 9c7c6ac, b835c2d, ef4a487,
+3b9d4f6, 938240e and 9d4bb3a; docs and skill in the commit that adds this line. Two
+changes while building are marked "Changed" in item 3 below (w is the traced line's own
+width at the 5th percentile). Not yet printed. Before: the look was approved by the owner
+on 2026-12-01, on a prototype ("vamazing work, the new image looks great. Make sure you
+update all relevant documentaiton and skills with these learnings, then let's proceed").
 
 **Evidence:** `research/verification/2026-12-01-traced-outline/README.md` (software
 measurements on one image; no print).
