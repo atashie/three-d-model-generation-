@@ -12,7 +12,9 @@ tdmg.colorslice/1) last. It prints nothing.
 1. Refused, with nothing written (SlicerError, as tdmg.slicing refuses): colored.json
    missing or unreadable, not schema tdmg.colorflat/1, not algorithm colorflat-3, its
    colorflat_id not the hash of its identity, its required_checks not the set
-   tdmg.colored_flat gives for its glue section, a body row or a check that is not valid;
+   tdmg.colored_flat.colored_required_checks gives for its glue section and hanging hole
+   (the hole block), a hole block without identity.params.hole or the reverse, a body row
+   or a check that is not valid;
    any output it lists missing (FileNotFoundError: "missing"), or with a SHA-256 that is not
    the record's (the STLs, model.3mf, palette.json, top.png and parts.png); a palette.json
    that does not describe the record's AMS shells; a lines block (thin_lines widen) made
@@ -55,7 +57,8 @@ tdmg.colorslice/1) last. It prints nothing.
    and the difference are recorded in measured, and do not decide the status.
 7. Verdicts: per face, PRINTABLE only if every required check passes: the inherited ones
    (the record's required_checks minus the glue-only ones, F6.slicer and
-   F3.thin_regions), F2.orca_input_matches_bodies, color_gcode.required_check_ids (with
+   F3.thin_regions; with a hanging hole, F2.hole_diameter and F3.hole_wall among them),
+   F2.orca_input_matches_bodies, color_gcode.required_check_ids (with
    F3.line_coverage when colored.json records drawn lines: centre_lines_of, turned for
    face down by turned_lines; and F3.gap_open when it records grooves: grooves_of, turned
    by turned_grooves, whose lines F3.line_coverage never measures), R1's four slicer F6
@@ -114,16 +117,18 @@ from tdmg.colored_flat import (
 )
 from tdmg.colored_flat import (
     CENTRE_LINES_METHOD,
-    COLORED_REQUIRED_CHECKS,
     GLUE_ONLY_CHECKS,
     MODEL_3MF,
     PALETTE_NAME,
+    colored_required_checks,
     colorflat_id,
 )
 from tdmg.colored_flat import RECORD_NAME as COLORED_RECORD
 from tdmg.colored_flat import RECORD_SCHEMA as COLORFLAT_SCHEMA
 from tdmg.flat import QUAD_SEGS, STL_COORD_RTOL
 from tdmg.flat import _body_count as body_count
+from tdmg.hanging_hole import HOLE_METHOD, HOLE_RULE
+from tdmg.hanging_hole import WALL_RULE as HOLE_WALL_RULE
 from tdmg.orca_input import ENCODING as ORCA_ENCODING
 from tdmg.orca_input import ORCA_INPUT_NAME, filament_map, turn_over, write_orca_input
 from tdmg.portability import (
@@ -486,6 +491,51 @@ def _checks(raw, where: str) -> list[CheckResult]:
     return out
 
 
+def _real(v) -> bool:
+    """A finite real number, bool refused."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _point(v) -> bool:
+    return isinstance(v, list) and len(v) == 2 and all(_real(c) for c in v)
+
+
+# colored.json's hole block (tdmg.colored_flat.hole_record): each key and what it must be.
+HOLE_BLOCK = {
+    "method": lambda v: v == HOLE_METHOD,
+    "diameter_mm": lambda v: _real(v) and v > 0,
+    "segments": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 3,
+    "apothem_mm": lambda v: _real(v) and v > 0,
+    "circumradius_mm": lambda v: _real(v) and v > 0,
+    "centre_mm": _point, "centre_px": _point,
+    "balance_point_mm": _point, "balance_point_px": _point,
+    "needed_mm": lambda v: _real(v) and v > 0,
+    "clearance_mm": lambda v: _real(v) and v >= 0,
+    "rules": lambda v: (isinstance(v, dict) and set(v) == {HOLE_WALL_RULE, HOLE_RULE}
+                        and all(_real(x) for x in v.values())),
+    "line": lambda v: isinstance(v, str),
+    "notes": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
+}
+
+
+def _check_hole(block, identity_hole, path: Path) -> None:
+    """colored.json's hole block: exactly HOLE_BLOCK's keys, each valid, and its
+    diameter_mm and segments those of identity.params.hole (hashed into colorflat_id).
+    SlicerError otherwise, so a malformed block is refused before anything is read from
+    it (tdmg.job_runner and tdmg.library read only blocks this has accepted)."""
+    if not isinstance(block, dict) or set(block) != set(HOLE_BLOCK):
+        keys = sorted(block) if isinstance(block, dict) else block
+        raise SlicerError(f"{path}: the hole block does not have the keys "
+                          f"{sorted(HOLE_BLOCK)} (it has {keys!r})")
+    bad = [k for k, ok in HOLE_BLOCK.items() if not ok(block[k])]
+    if bad:
+        raise SlicerError(f"{path}: the hole block has invalid: {', '.join(bad)}")
+    if not isinstance(identity_hole, dict) or any(
+            block[k] != identity_hole.get(k) for k in ("diameter_mm", "segments")):
+        raise SlicerError(f"{path} is inconsistent: the hole block's diameter_mm and "
+                          "segments are not identity.params.hole's")
+
+
 def _row_facts(row: dict, path: Path) -> None:
     """A body row's mesh facts and checks, as the colored path reads them (the AMS rows'
     parts and volume for F6.portability, the glue rows' facts for PrusaSlicer and their
@@ -543,11 +593,20 @@ def read_colored(colored_dir: Path) -> tuple[dict, bytes, dict[str, bytes]]:
     glue = record.get("glue")
     if not isinstance(glue, dict) or not isinstance(glue.get("built"), bool):
         raise SlicerError(f"{path} has no valid glue section")
-    required = COLORED_REQUIRED_CHECKS if glue["built"] else \
-        COLORED_REQUIRED_CHECKS - GLUE_ONLY_CHECKS
+    # The hanging hole (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11): its
+    # checks are required exactly when the record has a hole block, and the block is there
+    # exactly when the identity (hashed into colorflat_id) has params.hole.
+    hole = "hole" in record
+    required = colored_required_checks(glue["built"], hole)
     if record.get("required_checks") != sorted(required):
         raise SlicerError(f"{path} is inconsistent: required_checks is not the set tdmg flat "
-                          "--colors gives for its glue section")
+                          "--colors gives for its glue section and hanging hole")
+    params = identity.get("params")
+    if hole != (isinstance(params, dict) and "hole" in params):
+        raise SlicerError(f"{path} is inconsistent: its hole block and identity.params.hole "
+                          "disagree")
+    if hole:
+        _check_hole(record["hole"], params["hole"], path)
     bodies = record.get("bodies")
     if not isinstance(bodies, list) or not bodies:
         raise SlicerError(f"{path} has no body rows")

@@ -217,6 +217,7 @@ import copy
 import datetime
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -811,6 +812,19 @@ def _unknown_checks(section: dict) -> list[str]:
     return sorted({c["id"] for c in check_results(section) if c["status"] == "UNKNOWN"})
 
 
+def hole_sentence(colored: dict) -> str | None:
+    """The card's Size line for a hanging hole (docs/plans/2026-12-01-traced-outline-and-hole.md,
+    Task 11), when colored.json has a hole block; None otherwise. finish needs every stage
+    done, so the slice's read_colored accepted this colored.json and its hole block
+    (tdmg.color_slicing._check_hole); a block without a finite diameter_mm still gives
+    None rather than an error."""
+    hole = colored.get("hole")
+    d = hole.get("diameter_mm") if isinstance(hole, dict) else None
+    if not (isinstance(d, (int, float)) and not isinstance(d, bool) and math.isfinite(d)):
+        return None
+    return f"A hanging hole, {hole['diameter_mm']:g} mm (colored.json)."
+
+
 def card(state: State, public: bool, today: str) -> str:
     """card.md: what to print and how, in plain English (module docstring)."""
     job, entry = state.job, state.chosen.entry
@@ -880,6 +894,9 @@ def card(state: State, public: bool, today: str) -> str:
             if b.get("route") == route and (route == "glue" or b.get("role") == "base") \
                     and b.get("extents_mm"):
                 L.append(f"`{b['file']}` extents: {_mm(b['extents_mm'])} (colored.json).")
+        hole = hole_sentence(made)
+        if hole is not None:
+            L.append(hole)
     # Layer settings
     L += ["", "## Layer settings", ""]
     prof = (slice_rec.get("slicer") or {}).get("profiles") or {}

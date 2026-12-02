@@ -27,6 +27,7 @@ from tdmg.cli import app
 from tdmg.color_geometry import GAP, fine_regions_px, snap_move_mm, tube_area_bound
 from tdmg.color_geometry import color_cells as cf_color_cells
 from tdmg.color_lines import GAPS_METHOD, centre_line
+from tdmg.color_slicing import read_colored
 from tdmg.colored_flat import (
     BORDER_PX,
     COLORED_REQUIRED_CHECKS,
@@ -55,6 +56,7 @@ from tdmg.colors import (
 )
 from tdmg.flat import FlatError, apply_transform, to_model
 from tdmg.profiles import load_printer
+from tdmg.records import png_bytes
 from tdmg.rules import load_rules
 from tdmg.selection import (
     Intake,
@@ -503,7 +505,7 @@ def test_cli_hole_mm_needs_colors(plan, tmp_path):
 @pytest.mark.parametrize("bad", [1.0, 0.0, -5.0, float("nan"), True, "5"])
 def test_a_hole_below_the_rule_is_refused_before_writing(plan, tmp_path, bad):
     # Hanging hole, Task 10: hole_mm is checked (tdmg.hanging_hole.check_hole_mm) before
-    # anything is written; the hole itself is built in Task 11.
+    # anything is written.
     sel, colors, _ = plan
     with pytest.raises(ColoredFlatError, match="colored_flat.hole_mm"):
         make_colored_flat(sel, colors, tmp_path / "o", thickness_mm=3.0, hole_mm=bad)
@@ -1336,3 +1338,222 @@ def test_a_record_without_trace_has_no_trace_block(tmp_path):
     write_plan(sel, tmp_path / "colors")
     rec = make_colored_flat(sel, tmp_path / "colors", tmp_path / "out", thickness_mm=3.0)
     assert "trace" not in rec
+
+
+# --- hanging hole (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11) --------------
+
+@pytest.fixture(scope="module")
+def holed(plan, tmp_path_factory):
+    """One run with hole_mm 5, with the region color_regions was given captured."""
+    sel, colors, _ = plan
+    out = tmp_path_factory.mktemp("holed") / "out"
+    captured = {}
+    regions = cf.color_regions
+
+    def capture(fine, supersample, transform, region, **kw):
+        captured["region"] = region
+        return regions(fine, supersample, transform, region, **kw)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "color_regions", capture)
+        rec = make_colored_flat(sel, colors, out, thickness_mm=3.0, hole_mm=5.0)
+    return rec, out, captured
+
+
+def test_the_hole_is_recorded_and_in_the_identity(holed, made):
+    rec, _, _ = holed
+    h = rec["hole"]
+    assert h["diameter_mm"] == 5.0 and h["clearance_mm"] >= 0.9
+    assert h["centre_mm"][1] > h["balance_point_mm"][1]
+    assert h["centre_mm"][0] == pytest.approx(h["balance_point_mm"][0], abs=1e-9)
+    assert rec["identity"]["params"]["hole"]["diameter_mm"] == 5.0
+    assert rec["identity"]["params"]["hole"]["wall_mm"] == {
+        "value": RULES["fdm.wall.min_thickness"].default, "rule": "fdm.wall.min_thickness"}
+    assert rec["identity"]["params"]["hole"]["min_diameter_mm"] == {
+        "value": RULES["fdm.hole.min_diameter"].default, "rule": "fdm.hole.min_diameter"}
+    assert "hole" not in made[0] and "hole" not in made[0]["identity"]["params"]
+    assert rec["colorflat_id"] != made[0]["colorflat_id"]
+    # The centre and the balance point in source pixels, by the record's transform.
+    t = rec["transform"]
+    s, x0, y1 = t["scale_mm_per_px"], t["x0_px"], t["y1_px"]
+    for mm, px in ((h["centre_mm"], h["centre_px"]),
+                   (h["balance_point_mm"], h["balance_point_px"])):
+        assert px == pytest.approx([mm[0] / s + x0, y1 - mm[1] / s])
+    assert h["rules"] == {"fdm.wall.min_thickness": 0.9, "fdm.hole.min_diameter": 2.0}
+    assert h["segments"] == cf.HOLE_SEGMENTS and h["method"] == "balance-vertical/1"
+
+
+def test_the_hole_is_cut_from_the_region_before_the_colors(holed):
+    rec, _, captured = holed
+    region = captured["region"]
+    centre = shapely.Point(rec["hole"]["centre_mm"])
+    assert not region.intersects(centre)
+    assert any(shapely.Polygon(r).contains(centre)
+               for p in shapely.get_parts(region) for r in p.interiors)
+
+
+def test_every_body_has_the_hole_and_the_hole_checks_pass(holed, made):
+    rec, out, _ = holed
+    centre = rec["hole"]["centre_mm"]
+    assert _covers_xy(_stl_mesh(made[1] / "ams-base.stl"), centre)      # without the hole
+    for b in rec["bodies"]:
+        # No triangle of any body covers the centre seen from above (trimesh's contains
+        # needs rtree, which is not installed): every body is a prism, so the centre is in
+        # no body.
+        assert not _covers_xy(_stl_mesh(out / b["file"]), centre), b["file"]
+    checks = {c["id"]: c for c in rec["assembly"]["ams"]}
+    assert checks["F2.hole_diameter"]["status"] == "PASS"
+    assert checks["F2.hole_diameter"]["measured"] >= 5.0
+    assert checks["F2.hole_diameter"]["rule"] == "fdm.hole.min_diameter"
+    assert checks["F3.hole_wall"]["status"] == "PASS"
+    assert checks["F3.hole_wall"]["measured"] >= 0.9
+    assert checks["F3.hole_wall"]["rule"] == "fdm.wall.min_thickness"
+    assert {"F2.hole_diameter", "F3.hole_wall"} <= set(rec["required_checks"])
+    assert rec["required_checks"] == sorted(cf.colored_required_checks(True, True))
+    assert not {"F2.hole_diameter", "F3.hole_wall"} & {
+        c["id"] for c in rec["assembly"]["glue"]}
+
+
+def _covers_xy(mesh, point):
+    """Whether some triangle of mesh, projected on the xy plane, holds point (closed)."""
+    tri = np.asarray(mesh.triangles)[:, :, :2]
+    p = np.asarray(point, dtype=np.float64)
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+
+    def cross(u, v, w):
+        return (v[:, 0] - u[:, 0]) * (w[1] - u[:, 1]) - (v[:, 1] - u[:, 1]) * (w[0] - u[:, 0])
+
+    d1, d2, d3 = cross(a, b, p), cross(b, c, p), cross(c, a, p)
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    flat = area != 0
+    inside = ((d1 >= 0) & (d2 >= 0) & (d3 >= 0)) | ((d1 <= 0) & (d2 <= 0) & (d3 <= 0))
+    return bool((flat & inside).any())
+
+
+def test_covers_xy_sees_a_body():
+    box = trimesh.creation.box(extents=(2, 2, 1))
+    assert _covers_xy(box, (0.5, 0.5)) and not _covers_xy(box, (1.5, 0.0))
+
+
+def test_the_required_set_adds_the_hole_checks_only_with_a_hole():
+    for glue in (True, False):
+        base = COLORED_REQUIRED_CHECKS if glue else COLORED_REQUIRED_CHECKS - GLUE_ONLY_CHECKS
+        assert cf.colored_required_checks(glue, False) == base
+        assert cf.colored_required_checks(glue, True) == base | cf.HOLE_CHECKS
+    assert cf.HOLE_CHECKS == {"F2.hole_diameter", "F3.hole_wall"}
+
+
+def test_a_hole_outside_the_rules_depth_is_unknown(plan, tmp_path):
+    sel, colors, _ = plan
+    rec = make_colored_flat(sel, colors, tmp_path / "o", thickness_mm=1.5, hole_mm=5.0)
+    checks = {c["id"]: c for c in rec["assembly"]["ams"]}
+    assert checks["F2.hole_diameter"]["status"] == "UNKNOWN"
+    assert checks["F2.hole_diameter"]["measured"] >= 5.0
+    assert "1.5 mm deep" in checks["F2.hole_diameter"]["note"]
+    assert checks["F3.hole_wall"]["status"] == "PASS"
+    assert rec["verdict"] == "NOT CERTIFIED"
+
+
+def test_a_hole_too_big_is_refused_naming_the_largest(plan, tmp_path):
+    # The test plan's outline is about 60 mm square, so the largest hole that fits is
+    # about 57.9 mm (measured 2026-12-02); the plan's 55 mm fits.
+    sel, colors, _ = plan
+    with pytest.raises(ColoredFlatError, match="the hanging hole: .*largest that fits there is"):
+        make_colored_flat(sel, colors, tmp_path / "o", thickness_mm=3.0, hole_mm=59.0)
+    assert not (tmp_path / "o").exists()
+
+
+@dataclasses.dataclass(frozen=True)
+class _Cells:
+    """What hole_checks reads of a Cells: the gridded silhouette."""
+    silhouette: object
+
+
+def _ring_cells(hole_radius, centre=(0.0, 0.0)):
+    """A 20 mm square with a round hole of hole_radius at centre."""
+    hole = shapely.Point(centre).buffer(hole_radius, quad_segs=16)
+    return _Cells(shapely.box(-10, -10, 10, 10).difference(hole))
+
+
+@dataclasses.dataclass(frozen=True)
+class _Placement:
+    """What hole_checks reads of a HolePlacement."""
+    centre_mm: tuple = (0.0, 0.0)
+    diameter_mm: float = 5.0
+
+
+def _placement(centre=(0.0, 0.0)):
+    return _Placement(centre)
+
+
+def test_hole_checks_measure_the_gridded_silhouette():
+    checks = {c.id: c for c in cf.hole_checks(_ring_cells(3.0), _placement(), 3.0, RULES)}
+    assert checks["F2.hole_diameter"].status == "PASS"
+    assert checks["F2.hole_diameter"].measured == pytest.approx(6.0, abs=0.02)
+    assert checks["F2.hole_diameter"].threshold == 2.0
+    assert checks["F3.hole_wall"].status == "PASS"
+    assert checks["F3.hole_wall"].measured == pytest.approx(7.0, abs=0.02)
+    assert checks["F3.hole_wall"].threshold == 0.9
+
+
+def test_hole_checks_fail_a_thin_wall_and_a_small_hole():
+    thin = {c.id: c for c in cf.hole_checks(_ring_cells(3.0, (6.5, 0.0)),
+                                            _placement((6.5, 0.0)), 3.0, RULES)}
+    assert thin["F3.hole_wall"].status == "FAIL"
+    assert thin["F3.hole_wall"].measured == pytest.approx(0.5, abs=0.02)
+    small = {c.id: c for c in cf.hole_checks(_ring_cells(0.9), _placement(), 3.0, RULES)}
+    assert small["F2.hole_diameter"].status == "FAIL"
+
+
+@pytest.mark.parametrize("depth, status", [(1.99, "UNKNOWN"), (2.0, "PASS"), (6.0, "PASS"),
+                                           (6.01, "UNKNOWN")])
+def test_hole_diameter_is_unknown_outside_the_rules_depths(depth, status):
+    checks = {c.id: c for c in cf.hole_checks(_ring_cells(3.0), _placement(), depth, RULES)}
+    assert checks["F2.hole_diameter"].status == status
+    assert checks["F3.hole_wall"].status == "PASS"
+
+
+def test_a_hole_not_in_the_model_fails_both_checks():
+    cells = _Cells(shapely.box(-10, -10, 10, 10))
+    checks = cf.hole_checks(cells, _placement(), 3.0, RULES)
+    assert [(c.id, c.status) for c in checks] == [("F2.hole_diameter", "FAIL"),
+                                                  ("F3.hole_wall", "FAIL")]
+    assert all("the hole is not in the model" in c.note for c in checks)
+
+
+def test_top_png_shows_the_hole_as_background(holed, made):
+    rec, out, _ = holed
+    row, col = _preview_px(rec["hole"]["centre_mm"], rec["transform"])
+    top = _png(out / "top.png")
+    assert tuple(top[int(row), int(col)]) in {(112,) * 3, (144,) * 3}   # BACKGROUND_SHADES
+    # The same pixel of the model without the hole (same plan, same transform) is a color.
+    assert made[0]["transform"] == rec["transform"]
+    plain = _png(made[1] / "top.png")
+    assert tuple(plain[int(row), int(col)]) in {tuple(p["rgb"]) for p in rec["palette"]}
+
+
+def test_top_png_has_a_hole_row_only_with_a_hole(made, holed, monkeypatch):
+    rows = []
+    strip = cf._with_strip
+    monkeypatch.setattr(cf, "_with_strip", lambda image, r, w: rows.append(r) or
+                        strip(image, r, w))
+    rec, out, captured, sel = made
+    shape = read_selection(sel).mask.shape
+    ams = [b for b in rec["bodies"] if b["route"] == "ams"]
+    plain = cf.top_image(captured["color_cells"], rec["palette"], rec["transform"], shape,
+                         ams, SKIN)
+    assert png_bytes(plain) == (out / "top.png").read_bytes()
+    h = holed[0]["hole"]
+    cf.top_image(captured["color_cells"], rec["palette"], rec["transform"], shape, ams,
+                 SKIN, hole=h)
+    text = cf.HOLE_ROW.format(d=5.0, x=h["centre_mm"][0], y=h["centre_mm"][1],
+                              c=h["clearance_mm"], w=0.9)
+    assert (None, text) not in rows[0] and rows[1][-2] == (None, text)
+    assert text.startswith("hanging hole: 5 mm through, centre (")
+
+
+def test_slice_accepts_a_holed_record(holed):
+    # tdmg slice's read_colored accepts the required set with the hole checks
+    # (tests/test_color_slice.py slices a holed folder with the fake slicer).
+    record, _, _ = read_colored(holed[1])
+    assert {"F2.hole_diameter", "F3.hole_wall"} <= set(record["required_checks"])

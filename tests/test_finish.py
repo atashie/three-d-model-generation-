@@ -903,6 +903,25 @@ def test_the_card_says_when_the_owner_printed_another_face(tmp_path, tmp_path_fa
     assert "tdmg chose" not in library.card(state, False, "2026-11-17")
 
 
+def test_the_card_names_a_hanging_hole_only_when_colored_json_has_one(tmp_path,
+                                                                     tmp_path_factory,
+                                                                     slicers, repo):
+    """Hanging hole, Task 11: card() reads the hole from the state's colored.json (the
+    template job has none; the second card is made from the same state with a hole block
+    added to that record's bytes)."""
+    folder = _ready(tmp_path, tmp_path_factory, slicers, "r2")
+    state = library.check_state(folder, Machine(*slicers), None, repo, folder.parent,
+                                tmp_path / "prints")
+    assert "hanging hole" not in library.card(state, False, "2026-12-02")
+    colored = json.loads(state.records["colored_flat"])
+    colored["hole"] = {"diameter_mm": 5.0}
+    state.records = {**state.records, "colored_flat": json.dumps(colored).encode()}
+    text = library.card(state, False, "2026-12-02")
+    size = text.split("## Size", 1)[1].split("## Layer settings", 1)[0]
+    assert "\nA hanging hole, 5 mm (colored.json).\n" in size
+    assert text.count("hanging hole") == 1
+
+
 def test_a_rebuild_refusal_error_type():
     e = RebuildDiffers(["a: b"])
     assert isinstance(e, LibraryError) and e.differences == ["a: b"]

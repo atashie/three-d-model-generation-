@@ -742,3 +742,14 @@ def test_a_print_confirmation_stale_at_finish_is_damage(tmp_path, tmp_path_facto
     assert r.exit_code == 1, r.output
     assert ("print confirmation 1 in provenance.json was not current when the print was "
             "finished") in out
+
+
+# --- hanging hole, Task 11: the card's Size names the hole ------------------------------------
+
+def test_the_card_names_a_hanging_hole_only_when_there_is_one():
+    assert library.hole_sentence({"hole": {"diameter_mm": 5.0}}) == \
+        "A hanging hole, 5 mm (colored.json)."
+    assert library.hole_sentence({"bodies": []}) is None
+    for bad in ({}, {"diameter_mm": True}, {"diameter_mm": "5"}, {"diameter_mm": float("inf")},
+                "5 mm"):
+        assert library.hole_sentence({"hole": bad}) is None

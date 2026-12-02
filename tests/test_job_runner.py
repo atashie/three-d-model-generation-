@@ -1111,3 +1111,33 @@ def test_set_hole_mm(tmp_path):
     folder = _new(tmp_path, "ornament", colors=True)
     _set(folder, "colored_flat.hole_mm=5")
     assert type(load_job(folder)["stages"]["colored_flat"]["hole_mm"]) is float
+
+
+# --- hanging hole, Task 11: the print instruction names the hole ----------------------------
+
+def _print_waits(colored_record, print_text="print face up (face-up/plate_1.gcode)"):
+    status = job_runner.Status("j", "R2", 1, [
+        job_runner.StageStatus("colored_flat", job_runner.DONE, record=colored_record),
+        job_runner.StageStatus("slice", job_runner.DONE,
+                               record={"faces": {}, "print": print_text})], [])
+    return [w for w in job_runner._waits({"name": "j"}, status)
+            if w.startswith(("to print", "no face"))]
+
+
+def test_the_print_wait_names_the_hanging_hole():
+    # The print texts (tdmg.color_slicing.PRINT_FACE) end without a full stop, so the
+    # hole's sentence starts with one.
+    hole = {"diameter_mm": 5.0, "clearance_mm": 3.41234}
+    assert _print_waits({"hole": hole}) == [
+        ("to print (files in colored_flat/): print face up (face-up/plate_1.gcode). The "
+         "model has a 5 mm hanging hole (3.41 mm of plastic to the edge).")]
+    assert _print_waits({}) == [
+        "to print (files in colored_flat/): print face up (face-up/plate_1.gcode)"]
+    no_face = job_runner.NO_FACE_PRINTABLE
+    assert _print_waits({"hole": hole}, no_face) == [no_face]
+    # A malformed block (read_colored refuses it before a slice is done) gives no sentence
+    # and no error.
+    for bad in ({"diameter_mm": True, "clearance_mm": 1.0}, {"diameter_mm": 5.0},
+                {"diameter_mm": float("nan"), "clearance_mm": 1.0}, "5 mm"):
+        assert _print_waits({"hole": bad}) == [
+            "to print (files in colored_flat/): print face up (face-up/plate_1.gcode)"]

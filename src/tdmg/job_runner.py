@@ -119,6 +119,7 @@ import functools
 import hashlib
 import inspect
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -674,6 +675,24 @@ def _set_hint(name: str, key: str) -> str:
     return f"set {key}: tdmg job set {name} {key}=VALUE"
 
 
+def _hole_sentence(by: dict[str, StageStatus]) -> str:
+    """The print instruction's sentence on the hanging hole, when the done colored_flat
+    record has one (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11); "" otherwise.
+    The print texts (tdmg.color_slicing.PRINT_FACE) end without a full stop, so this
+    starts with one. It is shown only with a done colored slice, whose read_colored
+    accepted this colored.json and its hole block (tdmg.color_slicing._check_hole); a
+    block without a finite diameter_mm and clearance_mm still gives "" rather than an
+    error."""
+    s = by.get("colored_flat")
+    hole = s.record.get("hole") if s is not None and s.state == DONE and s.record else None
+    if not (isinstance(hole, dict) and all(
+            isinstance(hole.get(k), (int, float)) and not isinstance(hole.get(k), bool)
+            and math.isfinite(hole[k]) for k in ("diameter_mm", "clearance_mm"))):
+        return ""
+    return (f". The model has a {hole['diameter_mm']:g} mm hanging hole "
+            f"({hole['clearance_mm']:.2f} mm of plastic to the edge).")
+
+
 def _waits(job: dict, status: Status) -> list[str]:
     """What waits for the owner."""
     waits = [_set_hint(job["name"], key) for key in status.unset]
@@ -700,7 +719,8 @@ def _waits(job: dict, status: Status) -> list[str]:
     if rec is not None and not status.current("print"):
         if colored:                             # a colored slice: its own instructions
             waits.append(f"to print (files in colored_flat/): {rec['print']}"
-                         if rec["print"] != NO_FACE_PRINTABLE else rec["print"])
+                         + _hole_sentence(by) if rec["print"] != NO_FACE_PRINTABLE
+                         else rec["print"])
         elif rec["verdict"] == "PRINTABLE":
             waits.append(f"to print (model.stl is in flat/): {PRINT_THIS}")
         else:

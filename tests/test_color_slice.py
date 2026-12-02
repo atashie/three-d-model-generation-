@@ -1434,3 +1434,122 @@ def test_a_groove_clipped_at_the_outline_is_accepted(tmp_path):
     record, _, files = cs.read_colored(tmp_path / "out")
     shells = cs.ams_shells(record, files)
     cs.check_grooves_recorded(record, shells, cs.grooves_of(record, shells))
+
+
+# --- hanging hole (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11) ---------------
+
+HOLE_CHECKS = {"F2.hole_diameter", "F3.hole_wall"}
+
+
+@pytest.fixture(scope="module")
+def holed_colored(tmp_path_factory):
+    """A tdmg flat --colors folder of the roadie-like test plan with a 5 mm hanging hole."""
+    root = tmp_path_factory.mktemp("holed")
+    sel = write_sel(root / "sel")
+    assert write_plan(sel, root / "colors")["ready"] is True
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=3.0,
+                            hole_mm=5.0)
+    assert "hole" in rec and HOLE_CHECKS <= set(rec["required_checks"])
+    return root / "out"
+
+
+@pytest.fixture
+def holed_folder(holed_colored, tmp_path):
+    out = tmp_path / "holed"
+    shutil.copytree(holed_colored, out)
+    return out
+
+
+def test_a_holed_record_is_sliced_and_each_face_requires_the_hole_checks(holed_colored,
+                                                                        orca, tmp_path):
+    rec = _run(holed_colored, tmp_path / "s", orca())
+    for face in ("up", "down"):
+        f = rec["faces"][face]
+        assert HOLE_CHECKS <= set(f["required_checks"])
+        by = {c["id"]: c["status"] for c in f["checks"]}
+        assert by["F2.hole_diameter"] == by["F3.hole_wall"] == "PASS"
+
+
+def test_a_record_without_a_hole_requires_no_hole_check(colored, orca, tmp_path):
+    rec = _run(colored, tmp_path / "s", orca(), face="up")
+    assert not HOLE_CHECKS & set(rec["faces"]["up"]["required_checks"])
+
+
+def test_a_hole_block_deleted_with_the_hole_checks_still_required_is_refused(
+        holed_folder, tmp_path, orca):
+    _edit(holed_folder, lambda r: r.pop("hole"))
+    _refused(holed_folder, tmp_path, orca(), "required_checks")
+
+
+def test_a_hole_block_added_without_the_hole_checks_required_is_refused(
+        folder, holed_colored, tmp_path, orca):
+    hole = _record(holed_colored)["hole"]
+    _edit(folder, lambda r: r.update(hole=hole))
+    _refused(folder, tmp_path, orca(), "required_checks")
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda h: h.update(diameter_mm=6.0), "not identity.params.hole's"),
+    (lambda h: h.update(segments=16), "not identity.params.hole's"),
+    (lambda h: h.pop("clearance_mm"), "does not have the keys"),
+    (lambda h: h.update(extra=1), "does not have the keys"),
+    (lambda h: h.update(centre_mm="top"), "has invalid: centre_mm"),
+    (lambda h: h.update(diameter_mm=True), "has invalid: diameter_mm"),
+    (lambda h: h.update(clearance_mm=None), "has invalid: clearance_mm"),
+    (lambda h: h.update(method="other/1"), "has invalid: method"),
+    (lambda h: h["rules"].pop("fdm.wall.min_thickness"), "has invalid: rules"),
+])
+def test_a_malformed_hole_block_is_refused(holed_folder, tmp_path, orca, change, message):
+    _edit(holed_folder, lambda r: change(r["hole"]))
+    _refused(holed_folder, tmp_path, orca(), message)
+
+
+def test_a_hole_block_that_is_not_a_dict_is_refused(holed_folder, tmp_path, orca):
+    _edit(holed_folder, lambda r: r.update(hole="5 mm"))
+    _refused(holed_folder, tmp_path, orca(), "does not have the keys")
+
+
+def test_a_hole_block_and_its_checks_deleted_from_a_holed_record_is_refused(
+        holed_folder, tmp_path, orca):
+    # The identity (hashed into colorflat_id) still has params.hole.
+    def change(r):
+        r.pop("hole")
+        r["required_checks"] = sorted(set(r["required_checks"]) - HOLE_CHECKS)
+    _edit(holed_folder, change)
+    _refused(holed_folder, tmp_path, orca(), "identity.params.hole")
+
+
+@pytest.mark.slicer
+@pytest.mark.skipif(not (os.environ.get("TDMG_ORCASLICER_DIR")
+                         and os.environ.get("TDMG_PRUSASLICER_DIR")),
+                    reason="needs both slicers (TDMG_ORCASLICER_DIR, TDMG_PRUSASLICER_DIR)")
+def test_a_holed_model_slices_face_up_with_the_real_slicer(holed_colored, tmp_path):
+    rec = cs.make_color_slice(holed_colored, tmp_path / "s", face="up")
+    f = rec["faces"]["up"]
+    by = {c["id"]: c for c in f["checks"]}
+    assert by["F2.hole_diameter"]["status"] == by["F3.hole_wall"]["status"] == "PASS"
+    assert HOLE_CHECKS <= set(f["required_checks"])
+    # The plan (Task 11) asked for the silhouette's F3.printed_connectivity to PASS. On a
+    # multicolor plan it is a warning that can FAIL where neighbouring bodies' beads meet
+    # edge to edge (tdmg.color_gcode; test_the_test_plan_slices_with_the_real_slicers
+    # expects that warning on this plan without a hole). So this test judges the hole as
+    # follows, and allows the silhouette to differ only on the colored skin's layers:
+    # - each tool's F3.printed_connectivity PASSes: each body's printed footprint matches
+    #   its own sections' parts and holes, the hole included, on every layer;
+    # - on every silhouette layer below the skin floor, where only the base prints, parts
+    #   and holes match one to one and the hole is among them.
+    tools = [c for c in by if c.startswith("F3.printed_connectivity.T")]
+    assert len(tools) == len(rec["filament_map"])
+    for cid in tools:
+        assert by[cid]["status"] == "PASS", (cid, by[cid]["note"])
+    record = json.loads((holed_colored / "colored.json").read_bytes())
+    params = record["identity"]["params"]
+    floor = params["thickness_mm"] - params["skin_mm"]["value"]
+    below = [m for m in f["color"]["silhouette"]["layers"] if m["z"] <= floor + 1e-9]
+    assert below
+    for m in below:
+        assert m["unmatched"] == 0 and m["parts"][0] == m["parts"][1], m
+        assert m["holes"][0] == m["holes"][1] >= 1, m
+    conn = by["F3.printed_connectivity"]
+    if conn["status"] != "PASS":
+        assert min(conn["measured"]["mismatched_z"]) > floor, conn["note"]

@@ -53,9 +53,22 @@ make_colored_flat chains the pure steps and writes their outputs in make_flat's 
    route is not built (TRACE_GLUE_NOT_BUILT: a traced outline is unrealistic to glue on,
    as a kept one), and the record's trace block gives the line's color, its traced width
    and growth (the plan's), and the trace's counts.
+   2b. The hanging hole (colored_flat.hole_mm; docs/plans/2026-12-01-hanging-hole-design.md
+   and docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11): when asked, the hole is
+   placed on S (tdmg.hanging_hole.place_hole, on the vertical through S's balance point,
+   with fdm.wall.min_thickness to every edge after the storage grid) and cut from S after
+   the fine map is final (after the lines or the trace, which use the unholed S) and
+   before color_regions, so every body of both routes has it and no color is drawn
+   around it. A hole that does not fit is refused before anything is written, naming the
+   largest that does. The record's hole block (hole_record) and identity.params.hole are
+   there only with a hole, so other records keep their bytes; top.png shows the hole as
+   background, with a legend row (HOLE_ROW). Two AMS assembly checks measure the built,
+   gridded silhouette (hole_checks): F2.hole_diameter and F3.hole_wall, required only with
+   a hole (colored_required_checks). The glue plates are not checked for the hole.
 4. Checks (Decision 9): every per-body, per-plate and assembly check of ams_checks and
    glue_checks, F3.thin_regions per body of both routes (information, UNKNOWN, as in tdmg
-   flat) and F6.slicer UNKNOWN per route, so the verdict here is always NOT CERTIFIED.
+   flat), F6.slicer UNKNOWN per route (so the verdict here is always NOT CERTIFIED), and
+   with a hanging hole F2.hole_diameter and F3.hole_wall (step 2b).
 5. Outputs (Decision 10): the gated STL bytes, top.png, parts.png and colored.json, the
    record last (tdmg.records.write_outputs). A refused input writes nothing; a FAIL still
    writes the files for review.
@@ -94,6 +107,7 @@ from tdmg.color_geometry import (
     color_regions,
     fine_regions_px,
     snap_move_mm,
+    storage_grid_mm,
     tube_area_bound,
 )
 from tdmg.color_glue import glue_geometry
@@ -129,7 +143,16 @@ from tdmg.flat import (
     slicer_check,
     thin_region_check,
 )
-from tdmg.hanging_hole import HoleError, check_hole_mm
+from tdmg.hanging_hole import (
+    HOLE_METHOD,
+    HOLE_RULE,
+    HOLE_SEGMENTS,
+    WALL_RULE,
+    HoleError,
+    HolePlacement,
+    check_hole_mm,
+    place_hole,
+)
 from tdmg.profiles import load_printer
 from tdmg.records import (
     RecordError,
@@ -182,6 +205,18 @@ COLORED_REQUIRED_CHECKS = F1_CHECK_IDS | {
 # The checks only the glue route produces. Without a glue route (a drawn outline band)
 # they are not required; every other check still is, from the AMS route alone.
 GLUE_ONLY_CHECKS = frozenset({"F4.glue_partition", "F4.glue_fit"})
+# The hanging hole's checks (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11 and
+# question 10): AMS assembly checks on the gridded silhouette, made and required only when
+# the model has a hole (colored.json "hole"), and inherited by tdmg slice's faces.
+HOLE_DIAMETER_CHECK = "F2.hole_diameter"
+HOLE_WALL_CHECK = "F3.hole_wall"
+HOLE_CHECKS = frozenset({HOLE_DIAMETER_CHECK, HOLE_WALL_CHECK})
+HOLE_NOT_IN_MODEL = "the hole is not in the model"
+HOLE_LINE = ("the vertical through the balance point (the area centroid of the model's "
+             "outline S), image up")
+HOLE_NOTES = (("cut from the outline after the colors are placed, so every body has it and "
+               "no outline ring is drawn around it"),
+              "holes print slightly undersized; untested on the A1")
 GLUE_NOT_BUILT = ("the plan keeps the outline (outlines: keep with an outline family, so "
                   "an outline band is drawn), and a kept outline is unrealistic to glue on "
                   "(owner decision, Task 7 review); for a glue print, use a plan made with "
@@ -239,6 +274,18 @@ GAPS_NOT_CUT = ("{n} of the plan's {m} cut line(s) are not in the model (at {wid
                 "{which}")
 GAP_ROW = ("gap (no plastic): grooves {area:.1f} mm^2, {skin} mm deep in the top skin, the "
            "base below; no filament")
+# top.png's legend row for the hanging hole (no swatch: the hole shows the background).
+HOLE_ROW = ("hanging hole: {d:g} mm through, centre ({x:.2f}, {y:.2f}) mm, {c:.2f} mm of "
+            "plastic to the edge (fdm.wall.min_thickness {w:g} mm)")
+
+
+def colored_required_checks(glue_built: bool, hole: bool) -> frozenset[str]:
+    """The checks tdmg flat --colors requires: COLORED_REQUIRED_CHECKS, less
+    GLUE_ONLY_CHECKS without a glue route, plus HOLE_CHECKS with a hanging hole. tdmg
+    slice (tdmg.color_slicing.read_colored) checks a record's required_checks against it."""
+    required = frozenset(COLORED_REQUIRED_CHECKS if glue_built
+                         else COLORED_REQUIRED_CHECKS - GLUE_ONLY_CHECKS)
+    return required | HOLE_CHECKS if hole else required
 
 
 def review_no_glue(reason: str) -> str:
@@ -525,10 +572,12 @@ def _rgb(palette: list) -> dict:
 
 
 def top_image(cells, palette: list, transform: dict, shape, bodies: list[dict],
-              skin_mm: float) -> np.ndarray:
+              skin_mm: float, hole: dict | None = None) -> np.ndarray:
     """top.png: the AMS cells in palette colors (paint_cells) over a legend strip with,
     per AMS body, its swatch, index, hex, top area and file. Grooves (GAP cells, thin_lines
-    gap) are shown in GAP_DISPLAY_RGB, with a row of their own (GAP_ROW)."""
+    gap) are shown in GAP_DISPLAY_RGB, with a row of their own (GAP_ROW). hole: the
+    record's hole block, when the model has a hanging hole; the hole has no cells, so it
+    shows the background, and it gets a row without a swatch (HOLE_ROW)."""
     w = shape[1]
     rgb = _rgb(palette)
     colors = {**rgb, GAP: GAP_DISPLAY_RGB} if GAP in cells.labels else rgb
@@ -541,6 +590,11 @@ def top_image(cells, palette: list, transform: dict, shape, bodies: list[dict],
     if GAP in cells.labels:
         rows += _swatch_rows(GAP_DISPLAY_RGB, GAP_ROW.format(
             area=float(sum(c.area for c in cells.of(GAP))), skin=f"{skin_mm:g}"), w)
+    if hole is not None:
+        x, y = hole["centre_mm"]
+        rows.append((None, HOLE_ROW.format(d=hole["diameter_mm"], x=x, y=y,
+                                           c=hole["clearance_mm"],
+                                           w=hole["rules"][WALL_RULE])))
     rows.append((None, TOP_NOTE.format(skin=f"{skin_mm:g}")))
     return _with_strip(image, rows, w)
 
@@ -593,6 +647,87 @@ def parts_image(glue, palette: list, transform: dict, shape, *, skin_mm: float,
     return _with_strip(image, rows, w)
 
 
+# --- the hanging hole ------------------------------------------------------------------
+
+
+def _hole_ring(silhouette, centre):
+    """(the hole's ring, every other ring) of silhouette: the hole's ring is the smallest
+    interior ring, of any polygon of silhouette, whose inside holds centre while silhouette
+    itself does not cover centre. (None, []) when there is no such ring."""
+    point = shapely.Point(centre)
+    if silhouette.is_empty or silhouette.intersects(point):
+        return None, []
+    rings = []
+    for poly in shapely.get_parts(silhouette):
+        rings.append((poly.exterior, False))
+        rings += [(r, shapely.Polygon(r).contains(point)) for r in poly.interiors]
+    found = [i for i, (_, holds) in enumerate(rings) if holds]
+    if not found:
+        return None, []
+    k = min(found, key=lambda i: shapely.Polygon(rings[i][0]).area)
+    return rings[k][0], [r for i, (r, _) in enumerate(rings) if i != k]
+
+
+def hole_checks(cells, hole: HolePlacement, thickness_mm: float,
+                rules: dict) -> list[CheckResult]:
+    """F2.hole_diameter and F3.hole_wall, measured on the built, gridded silhouette
+    cells.silhouette (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 11).
+
+    The hole's ring is the interior ring of cells.silhouette around hole.centre_mm
+    (_hole_ring); without one both FAIL (HOLE_NOT_IN_MODEL, measured None).
+    - F2.hole_diameter: 2 x the distance from the centre to the ring (the largest circle
+      about the centre that the gridded hole holds), against fdm.hole.min_diameter. The
+      rule holds only for a hole depth (here the thickness: the hole goes through) within
+      its conditions hole_depth_min_mm to hole_depth_max_mm; outside them the check is
+      UNKNOWN, with the measured value kept (the rule's notes).
+    - F3.hole_wall: the distance from the ring to every other ring of cells.silhouette
+      (the thinnest plastic between the hole and any other edge), against
+      fdm.wall.min_thickness.
+    """
+    least = float(rules[HOLE_RULE].default)
+    wall = float(rules[WALL_RULE].default)
+    depth_min = float(rules[HOLE_RULE].conditions["hole_depth_min_mm"])
+    depth_max = float(rules[HOLE_RULE].conditions["hole_depth_max_mm"])
+    ring, others = _hole_ring(cells.silhouette, hole.centre_mm)
+    if ring is None:
+        return [CheckResult(HOLE_DIAMETER_CHECK, "FAIL", None, least, HOLE_RULE,
+                            HOLE_NOT_IN_MODEL),
+                CheckResult(HOLE_WALL_CHECK, "FAIL", None, wall, WALL_RULE,
+                            HOLE_NOT_IN_MODEL)]
+    diameter = 2 * float(shapely.distance(shapely.Point(hole.centre_mm), ring))
+    asked = (f"the hole's inscribed diameter in the gridded model, about its centre; "
+             f"{hole.diameter_mm:g} mm was asked")
+    if not depth_min <= thickness_mm <= depth_max:
+        f2 = CheckResult(HOLE_DIAMETER_CHECK, "UNKNOWN", diameter, least, HOLE_RULE,
+                         f"{HOLE_RULE} gives no value for a hole {thickness_mm:g} mm deep "
+                         f"(its conditions: {depth_min:g} to {depth_max:g} mm); {asked}")
+    else:
+        f2 = CheckResult(HOLE_DIAMETER_CHECK, "PASS" if diameter >= least else "FAIL",
+                         diameter, least, HOLE_RULE, asked)
+    thinnest = float(shapely.distance(ring, shapely.MultiLineString(others)))
+    f3 = CheckResult(HOLE_WALL_CHECK, "PASS" if thinnest >= wall else "FAIL", thinnest,
+                     wall, WALL_RULE, "the thinnest plastic between the hole and any other "
+                     "edge of the gridded model")
+    return [f2, f3]
+
+
+def hole_record(hole: HolePlacement, transform: dict, wall: float, least: float) -> dict:
+    """colored.json's hole block: the placement in model mm and in source pixels (by the
+    transform: x_px = x / s + x0_px, y_px = y1_px - y / s), and the rules used."""
+    s, x0, y1 = transform["scale_mm_per_px"], transform["x0_px"], transform["y1_px"]
+
+    def px(point):
+        return [point[0] / s + x0, y1 - point[1] / s]
+
+    return {"method": HOLE_METHOD, "diameter_mm": hole.diameter_mm,
+            "segments": HOLE_SEGMENTS, "apothem_mm": hole.apothem_mm,
+            "circumradius_mm": hole.circumradius_mm, "centre_mm": list(hole.centre_mm),
+            "centre_px": px(hole.centre_mm), "balance_point_mm": list(hole.balance_mm),
+            "balance_point_px": px(hole.balance_mm), "needed_mm": hole.needed_mm,
+            "clearance_mm": hole.clearance_mm, "rules": {WALL_RULE: wall, HOLE_RULE: least},
+            "line": HOLE_LINE, "notes": list(HOLE_NOTES)}
+
+
 # --- the command -----------------------------------------------------------------------
 
 
@@ -631,6 +766,13 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     "report": glue_geometry's report} otherwise), a warning says why, and
     the verdict's required set leaves out GLUE_ONLY_CHECKS (record: required_checks).
 
+    With hole_mm (colored_flat.hole_mm), step 2b of the module docstring: a round
+    through-hole of that diameter is placed on S (tdmg.hanging_hole.place_hole) and cut
+    from S after the fine map is final and before color_regions, so every body has it; it
+    is recorded (the hole block and identity.params.hole, only then) and measured by
+    F2.hole_diameter and F3.hole_wall (hole_checks), which the required set then holds
+    (colored_required_checks).
+
     Refused with FlatError before anything is written (ColoredFlatError, a FlatError,
     unless noted): any smooth_px (the reviewed preview drew the outline at
     flat.smooth.sigma_px); thickness_mm not a number above color.skin.depth_mm; hole_mm
@@ -640,7 +782,9 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     values that differ from the registry); width_mm given and not exactly the plan's
     width_mm; printer given and not the plan's printer; a printer with no multi-material
     unit; a selection that tdmg.flat.read_flat_selection refuses and a silhouette that
-    tdmg.flat.silhouette refuses (plain FlatError); and a refusal of the geometry steps
+    tdmg.flat.silhouette refuses (plain FlatError); a hanging hole that place_hole
+    refuses (it does not fit on the vertical through the balance point, naming the largest
+    that does, or fits only below the balance point); and a refusal of the geometry steps
     (ColorGeometryError, ColorCheckError, SmoothingError, and under outlines trace
     TraceError). The checks that need no plan come first; the printer's palette cap needs
     the plan's printer, so it comes after verify_colors. An I/O failure while writing can
@@ -649,7 +793,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     colorflat_id is the SHA-256 of colorflat_identity: the algorithm, the plan's
     colors_id, the selection's id and mask hash, and the params (width, thickness,
     printer, every rule value used with its rule, the plan's supersample and labels
-    sigma, and the storage grid G, which the geometry derives). Check thresholds and the
+    sigma, the storage grid G, which the geometry derives, and with a hole its diameter,
+    segments and rule values). Check thresholds and the
     environment are not part of it. The output hashes are integrity hashes for this
     environment only.
     """
@@ -665,12 +810,13 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
         raise ColoredFlatError(
             f"thickness_mm ({thickness:g}) must be above the skin depth {skin:g} mm (rule "
             f"{SKIN_RULE}), so that there is base material under every inlay")
+    hole_d = None
     if hole_mm is not None:
         # The setting colored_flat.hole_mm (docs/plans/2026-12-01-traced-outline-and-hole.md,
-        # Task 10): checked here, before anything is written. The hole is built in Task 11;
-        # until then a valid hole_mm is accepted and does not change the build.
+        # Task 10): checked here, before anything is written; the hole is placed and cut
+        # in step 2b below (Task 11).
         try:
-            check_hole_mm(hole_mm, rules)
+            hole_d = check_hole_mm(hole_mm, rules)
         except HoleError as e:
             raise ColoredFlatError(str(e)) from None
     try:
@@ -721,6 +867,9 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
             raise ColoredFlatError("outlines: trace: verify_colors gave no trace maps for a "
                                    "trace plan")
     n_lines, line_width_px, unpainted, centres = 0, None, [], []
+    hole, hole_grid = None, None
+    wall = float(rules[WALL_RULE].default)
+    least = float(rules[HOLE_RULE].default)
     try:
         _, transform, parts, cleaning = silhouette(mask, plan.width_mm, sigma, opening,
                                                    island, image_box=True)
@@ -750,10 +899,26 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
                 fine, _, owner = paint_lines(fine, plan.supersample, drawn_lines(lines),
                                              line_width_px, owners=True,
                                              smooth_px=lines["rules"][LINES_SMOOTH_RULE])
+        if hole_d is not None:
+            # Step 2b, the hanging hole: placed on S (the unholed outline the trace and the
+            # lines used) and cut from it after the fine map is final, so every body has
+            # it and no color is drawn around it. The grid is the one color_cells derives
+            # from S's largest |coordinate|, which the hole (inside S) does not change.
+            hole_grid = storage_grid_mm(float(np.abs(shapely.get_coordinates(region)).max()))
+            try:
+                hole = place_hole(region, hole_d, wall_mm=wall, grid_mm=hole_grid,
+                                  min_diameter_mm=least)
+            except HoleError as e:
+                raise ColoredFlatError(f"the hanging hole: {e}") from None
+            region = shapely.difference(region, hole.polygon)
         regions = color_regions(fine, plan.supersample, transform, region,
                                 n_colors=len(plan.palette), base_index=plan.base_index,
                                 thin_width_mm=opening)
         cells = color_cells(regions, region, plan.base_index)
+        if hole is not None and cells.grid_mm != hole_grid:
+            # A bug guard: place_hole's margins are for the cells' grid.
+            raise ColoredFlatError(f"the hanging hole was placed on the grid {hole_grid} mm, "
+                                   f"not the cells' {cells.grid_mm} mm")
         if lines is not None and gap:
             # Which recorded cut lines reach the model (grooves_in_model).
             cut_items = [(k, it) for k, it in enumerate(lines["items"]) if it["cut"]]
@@ -850,17 +1015,18 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     except ThreeMFError as e:
         raise ColoredFlatError(f"model.3mf cannot be written: {e}") from None
     files[MODEL_3MF] = model_3mf
+    holed = [] if hole is None else hole_checks(cells, hole, thickness, rules)
     assembly = {"ams": ams_result["assembly"] + [export_3mf_check(model_3mf, shells),
-                                                 slicer_check()],
+                                                 *holed, slicer_check()],
                 "glue": glue_result["assembly"] + [slicer_check()] if build_glue else []}
-    required = COLORED_REQUIRED_CHECKS if build_glue else \
-        COLORED_REQUIRED_CHECKS - GLUE_ONLY_CHECKS
+    required = colored_required_checks(build_glue, hole is not None)
+    hole_block = None if hole is None else hole_record(hole, transform, wall, least)
     all_checks = [CheckResult(**c) for b in body_rows for c in b["checks"]]
     all_checks += [c for route in ROUTES for c in assembly[route]]
 
     shape = mask.shape
     files["top.png"] = png_bytes(top_image(cells, plan.palette, transform, shape,
-                                           ams_rows, skin))
+                                           ams_rows, skin, hole=hole_block))
     inlays = sorted(set(cells.labels) - {base, GAP})
     warnings = list(regions.warnings)
     if unpainted:
@@ -893,6 +1059,11 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
                             "rule": plan.record["smoothing"]["edge_rule"]},
         "grid_mm": cells.grid_mm,
     }
+    if hole is not None:
+        # Only with a hanging hole, so a record without one keeps its identity and id.
+        params["hole"] = {"diameter_mm": hole.diameter_mm, "segments": HOLE_SEGMENTS,
+                          "wall_mm": {"value": wall, "rule": WALL_RULE},
+                          "min_diameter_mm": {"value": least, "rule": HOLE_RULE}}
     identity = colorflat_identity(colors_id=plan.record["colors_id"],
                                   selection_id=selection["selection_id"],
                                   mask_pixels_sha256=selection["mask_pixels_sha256"],
@@ -926,6 +1097,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
             "line_hex": trace["line_hex"], "traced_width_mm": trace["traced_width_mm"],
             "grow_mm": trace["grow_mm"], "drawn_px": traced.drawn_px,
             "grown_px": traced.grown_px, "cleaned_px": traced.cleaned_px}}),
+        # With a hanging hole only (hole_record).
+        **({} if hole_block is None else {"hole": hole_block}),
         "bodies": body_rows,
         "model_3mf": {"file": MODEL_3MF, "palette": PALETTE_NAME,
                       "encoding": THREEMF_ENCODING, "object_name": THREEMF_OBJECT,

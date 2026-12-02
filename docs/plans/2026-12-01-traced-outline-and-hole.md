@@ -1376,7 +1376,7 @@ The controller does this task, not a subagent. Follow the make-print skill.
    uv run tdmg job status roadie-holiday-ornament --prusaslicer-dir artifacts/tools/prusaslicer-2.9.7
    ```
 
-5. Show `colored_flat/top.png`: the hole in the hat. The design measured the centre at y ≈ 425 px, 3.41 mm from the edge; compare `colored.json`'s `hole.centre_px` and `clearance_mm`.
+5. Show `colored_flat/top.png`: the hole in the hat. The design measured the centre at y ≈ 425 px, 3.41 mm from the edge (the centre's distance); compare `colored.json`'s `hole.centre_px` and `needed_mm` (also a centre distance). `clearance_mm` is the plastic between the hole's edge and the model's edge (about 0.91 mm on this job), which the owner sees in the status. The colors preview (`regions.png`) shows no hole: the hole is cut after the colors, so `top.png` is the first image with it.
 6. Explain the verdict per face, including the known keep-like face-down issue in STATUS, and the print instructions with the hole.
 7. If the owner prints later, follow skill step 9. Update `docs/STATUS.md` (controller).
 
