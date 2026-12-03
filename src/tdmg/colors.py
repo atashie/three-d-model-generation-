@@ -108,6 +108,7 @@ from tdmg.color_outline import SHADE_METHOD
 from tdmg.color_plan import final_color, plan_colors
 from tdmg.color_trace import (
     BLUR_RULE,
+    EDGE_RULE,
     TRACE_METHOD,
     WIDTH_PERCENTILE_RULE,
     TraceError,
@@ -257,11 +258,13 @@ GAPS_NONE_FOUND = ("thin_lines gap: no thin line was found, so no groove is cut;
 # --- outlines trace (docs/plans/2026-12-01-traced-outline-and-hole.md, Task 5) -------------
 # The rules the trace reads (identity.rules under trace only), with their units: the blur,
 # the percentile of the traced line's widths taken as its width w (plan Task 8, the owner's
-# choice of 2026-12-02), and the R1 outline smoothing that sets the model's outline S, to
-# which the line is clipped. The width is the setting outline_width_mm (hashed as a
+# choice of 2026-12-02), the R1 outline smoothing that sets the model's outline S, to
+# which the line is clipped, and the line's least width at S's edge (design addendum
+# 2026-12-02, the outer edge). The width is the setting outline_width_mm (hashed as a
 # setting, as under keep), and the opening is the cleanup's rule, already in
 # identity.rules.
-TRACE_RULE_UNITS = {BLUR_RULE: "px", WIDTH_PERCENTILE_RULE: "percentile", SMOOTH_RULE: "px"}
+TRACE_RULE_UNITS = {BLUR_RULE: "px", WIDTH_PERCENTILE_RULE: "percentile", SMOOTH_RULE: "px",
+                    EDGE_RULE: "mm"}
 TRACE_RULES = tuple(TRACE_RULE_UNITS)
 TRACE_SILHOUETTE = ("the model's outline S: tdmg.flat.silhouette at flat.smooth.sigma_px, "
                     "cleaned (flat.sliver.opening_width, flat.island.min_square_side), "
@@ -269,7 +272,9 @@ TRACE_SILHOUETTE = ("the model's outline S: tdmg.flat.silhouette at flat.smooth.
 TRACE_DRAWN_AFTER = "cleanup and smoothing, on the fine map"
 TRACE_NOTE = ("traced after smoothing, on the fine map: the line is the image's own (blurred "
               "by color.outline.trace_blur_px, upsampled bicubically, nearest final color in "
-              "CIELAB), thickened by grow_mm on each side and clipped to the model, then "
+              "CIELAB), thickened by grow_mm on each side and clipped to the model, "
+              "widened inward to at least edge_width_mm (color.outline.trace_edge_width) "
+              "where it touches the model's outer edge, then "
               "every color is opened at flat.sliver.opening_width; a color narrower than "
               "that between lines becomes line. grow_mm comes from traced_width_px, the "
               "width of the traced line itself at the percentile width_percentile "
@@ -281,7 +286,8 @@ TRACE_NOTE = ("traced after smoothing, on the fine map: the line is the image's 
               "thin is untested.")
 TRACE_LEGEND = ("traced line {hex}: width {w:.2f} px ({wmm:.3f} mm) at percentile {p:g}, "
                 "thickened {e:.3f} mm a "
-                "side to at least {W:g} mm where drawn that wide, colors opened at "
+                "side to at least {W:g} mm where drawn that wide and {edge:g} mm along "
+                "the model's edge, colors opened at "
                 "{opening:g} mm on the fine map (outlines: trace); untested in print")
 # Refused: no fine pixel inside the model takes the line color, so there is nothing to
 # trace (as color_outline.TRACE_NO_STROKE for the family).
@@ -393,8 +399,9 @@ def colors_identity(*, methods: dict, selection_id: str, cutout_pixels_sha256: s
     with the line step, docs/plans/2026-11-19-widen-lines.md Task 5, and the four ridge
     rules, loop_path_factor, run_tolerance, close_reach and ridge_smooth, added after the
     Codex review of the fixes), and under outlines trace only the two trace rules
-    (TRACE_RULES: color.outline.trace_blur_px, color.outline.trace_width_percentile, and
-    flat.smooth.sigma_px, which sets the model's outline S the line is clipped to), with
+    (TRACE_RULES: color.outline.trace_blur_px, color.outline.trace_width_percentile,
+    flat.smooth.sigma_px, which sets the model's outline S the line is clipped to, and
+    color.outline.trace_edge_width, the line's least width at S's edge), with
     methods.trace (TRACE_METHOD) in
     methods; the trace's width is outline_width_mm, hashed as a setting as before. Outside
     trace, the preview's
@@ -1231,9 +1238,12 @@ def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersamp
     w again and compares it exactly. width_mm: the setting outline_width_mm, W.
     grow_mm = max(0, (W - w x mm_per_px) / 2), the growth on each side, and
     grow_px = grow_mm / mm_per_px. blur_px: color.outline.trace_blur_px.
-    opening_px = flat.sliver.opening_width / mm_per_px. Every width is at the plan's scale
+    opening_px = flat.sliver.opening_width / mm_per_px. edge_width_mm: the rule
+    color.outline.trace_edge_width, the line's least width where it touches the model's
+    outer edge (tdmg.color_trace.edge_band), and edge_width_px = edge_width_mm /
+    mm_per_px. Every width is at the plan's scale
     (mm_per_px), as under keep (plan, question 5), so the preview and the build trace the
-    same line. rules: the three TRACE_RULES' values. silhouette, traced_after, notes: what the
+    same line. rules: the four TRACE_RULES' values. silhouette, traced_after, notes: what the
     line is clipped to, when it is traced, and TRACE_NOTE."""
     o = plan.outline
     values = {rid: _trace_rule(rules, rid) for rid in TRACE_RULES}
@@ -1250,7 +1260,9 @@ def trace_block(plan, settings, rules: dict, mm_per_px: float, limits, supersamp
             "width_percentile": values[WIDTH_PERCENTILE_RULE],
             "traced_width_mm": w * mm_per_px, "width_mm": width, "grow_mm": grow_mm,
             "grow_px": grow_mm / mm_per_px, "blur_px": values[BLUR_RULE],
-            "opening_px": limits.opening_width_mm / mm_per_px, "rules": values,
+            "opening_px": limits.opening_width_mm / mm_per_px,
+            "edge_width_mm": values[EDGE_RULE],
+            "edge_width_px": values[EDGE_RULE] / mm_per_px, "rules": values,
             "silhouette": TRACE_SILHOUETTE, "traced_after": TRACE_DRAWN_AFTER,
             "notes": [TRACE_NOTE]}
 
@@ -1260,8 +1272,9 @@ def trace_legend(block: dict, mm_per_px: float) -> str:
     is shown in mm: opening_px x mm_per_px, the plan's scale (the record's mm_per_px)."""
     return TRACE_LEGEND.format(hex=block["line_hex"], w=block["traced_width_px"],
                                wmm=block["traced_width_mm"], p=block["width_percentile"],
-                               e=block["grow_mm"],
-                               W=block["width_mm"], opening=block["opening_px"] * mm_per_px)
+                               e=block["grow_mm"], W=block["width_mm"],
+                               edge=block["edge_width_mm"],
+                               opening=block["opening_px"] * mm_per_px)
 
 
 def not_ready_reason(n_final: int, colors: int, n_merges: int, cap: int, *,

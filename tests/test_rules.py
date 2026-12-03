@@ -149,3 +149,25 @@ def test_trace_width_percentile_rule_is_a_one_image_hypothesis():
     assert {e.ref for e in rule.evidence} == {
         "research/verification/2026-12-01-traced-outline/README.md"}
     assert "one image" in rule.notes and "untested" in rule.notes
+
+
+def test_trace_edge_width_rule_is_a_one_image_software_measurement():
+    # docs/plans/2026-12-01-traced-outline-design.md, "Addendum 2026-12-02: the outline
+    # along the model's outer edge": 0.55 mm from the measurement, face up only, unprinted.
+    # A tool limit (OrcaSlicer 2.5.0 with the pinned profile, measured in software), not a
+    # physical printing rule (docs/PLAN.md section 7; review of the edge and rim fix).
+    rule = RULES["color.outline.trace_edge_width"]
+    assert (rule.unit, rule.default, rule.kind) == ("mm", 0.55, "tool_limit")
+    assert rule.calibration is None
+    assert "OrcaSlicer 2.5.0" in rule.notes and "re-measured" in rule.notes
+    assert any("0 of 44,807" in e.locator for e in rule.evidence)
+    assert rule.scales_with_model is False
+    assert rule.applies_to == {"color": ["C2"]}
+    assert rule.best_validation == "measured" and rule.best_provenance == "primary"
+    assert {e.ref for e in rule.evidence} == {
+        "research/verification/2026-12-01-traced-outline/README.md"}
+    # Software measurements and the owner's choice; nothing printed.
+    assert {e.validation for e in rule.evidence} == {"measured", "untested"}
+    assert rule.default > RULES["flat.sliver.opening_width"].default
+    assert "one image" in rule.notes and "untested" in rule.notes
+    assert "0.70" in rule.notes

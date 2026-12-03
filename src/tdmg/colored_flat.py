@@ -58,9 +58,25 @@ make_colored_flat chains the pure steps and writes their outputs in make_flat's 
    placed on S (tdmg.hanging_hole.place_hole, on the vertical through S's balance point,
    with fdm.wall.min_thickness to every edge after the storage grid) and cut from S after
    the fine map is final (after the lines or the trace, which use the unholed S) and
-   before color_regions, so every body of both routes has it and no color is drawn
-   around it. A hole that does not fit is refused before anything is written, naming the
-   largest that does. The record's hole block (hole_record) and identity.params.hole are
+   before color_regions, so every body of both routes has it and no outline ring is
+   drawn around it. Then the fine map is cleaned again at the hole's rim, with the hole
+   counted as outside (tdmg.hole_rim.clean_rim; design addendum 2026-12-02, "the colors
+   at the hole's edge"): a color piece touching the hole and narrower there than the
+   rim's opening, the larger of flat.sliver.opening_width and
+   color.outline.trace_edge_width (0.55 mm, the width measured to print at an edge;
+   controller's decision 2026-12-02), takes its neighbours' colors, and under outlines
+   trace a traced line meeting the rim is first widened to the plan's edge_width_px, as
+   at the outer edge. Then the ring just beyond the rim is cleaned once at
+   flat.sliver.opening_width, where the rim cut a piece. Only pixels within the halo's
+   reach of the hole change; the colors given are the whole map's nearest (the reviews
+   of the edge and rim fix; tdmg.hole_rim has the method). All at the plan's scale
+   (the openings / the plan's mm_per_px; the trace block's edge_width_px), with the
+   groove label never changed; a plan without trace gets the cleanup without the
+   widening. The method, the plan's scale and supersample, the openings and the rule
+   values are in identity.params.hole.rim. A hole that does not fit is
+   refused before anything is written, naming the
+   largest that does. The record's hole block (hole_record, with its rim: rim_record) and
+   identity.params.hole (with the rim's method) are
    there only with a hole, so other records keep their bytes; top.png shows the hole as
    background, with a legend row (HOLE_ROW). Two AMS assembly checks measure the built,
    gridded silhouette (hole_checks): F2.hole_diameter and F3.hole_wall, required only with
@@ -112,7 +128,7 @@ from tdmg.color_geometry import (
 )
 from tdmg.color_glue import glue_geometry
 from tdmg.color_lines import centre_line, cut_lines, paint_lines
-from tdmg.color_trace import TraceError, traced_fine
+from tdmg.color_trace import EDGE_RULE, TraceError, traced_fine
 from tdmg.colors import (
     GAP_DISPLAY_RGB,
     LINES_SMOOTH_RULE,
@@ -153,6 +169,7 @@ from tdmg.hanging_hole import (
     check_hole_mm,
     place_hole,
 )
+from tdmg.hole_rim import RIM_METHOD, Rim, RimCheckError, clean_rim
 from tdmg.profiles import load_printer
 from tdmg.records import (
     RecordError,
@@ -747,9 +764,40 @@ def hole_checks(cells, hole: HolePlacement, thickness_mm: float, rules: dict,
     return [f2, f3]
 
 
-def hole_record(hole: HolePlacement, transform: dict, wall: float, least: float) -> dict:
+def _fine_to_mm(at_px, supersample: int, transform: dict) -> tuple[float, float]:
+    """A fine pixel (row, column)'s centre in model mm: source px ((column + 0.5) / s,
+    (row + 0.5) / s), then x = (x_px - x0_px) x scale, y = (y1_px - y_px) x scale."""
+    row, col = at_px
+    s, scale = supersample, transform["scale_mm_per_px"]
+    x = ((col + 0.5) / s - transform["x0_px"]) * scale
+    y = (transform["y1_px"] - (row + 0.5) / s) * scale
+    return x, y
+
+
+def rim_record(rim: Rim, opening_mm: float, opening_px: float, halo_opening_px: float,
+               edge_px) -> dict:
+    """The hole block's rim: what tdmg.hole_rim.clean_rim did around the hole. method
+    (RIM_METHOD); opening_mm, the rim's opening (identity.params.hole.rim.opening_mm:
+    the larger of flat.sliver.opening_width and color.outline.trace_edge_width);
+    opening_px, halo_opening_px (flat.sliver.opening_width) and edge_width_px (null
+    without a traced line), in source pixels at the plan's scale, as given; reach_px and
+    halo_px (the bound of every change), in fine pixels; widened_px, cleaned_px and
+    halo_cleaned_px, the fine pixels the line's widening, the rim's cleanup and the
+    halo's cleanup changed; checked, True: the postcondition (tdmg.hole_rim.check_thin)
+    passed."""
+    return {"method": rim.method, "opening_mm": opening_mm, "opening_px": opening_px,
+            "halo_opening_px": halo_opening_px, "edge_width_px": edge_px,
+            "reach_px": rim.reach_px, "halo_px": rim.halo_px,
+            "halo_cleaned_px": rim.halo_cleaned_px, "checked": rim.checked,
+            "widened_px": rim.widened_px,
+            "cleaned_px": rim.cleaned_px}
+
+
+def hole_record(hole: HolePlacement, transform: dict, wall: float, least: float,
+                rim: dict) -> dict:
     """colored.json's hole block: the placement in model mm and in source pixels (by the
-    transform: x_px = x / s + x0_px, y_px = y1_px - y / s), and the rules used."""
+    transform: x_px = x / s + x0_px, y_px = y1_px - y / s), the rules used, and rim
+    (rim_record: the colors cleaned at the hole's edge)."""
     s, x0, y1 = transform["scale_mm_per_px"], transform["x0_px"], transform["y1_px"]
 
     def px(point):
@@ -761,7 +809,7 @@ def hole_record(hole: HolePlacement, transform: dict, wall: float, least: float)
             "centre_px": px(hole.centre_mm), "balance_point_mm": list(hole.balance_mm),
             "balance_point_px": px(hole.balance_mm), "needed_mm": hole.needed_mm,
             "clearance_mm": hole.clearance_mm, "rules": {WALL_RULE: wall, HOLE_RULE: least},
-            "line": HOLE_LINE, "notes": list(HOLE_NOTES)}
+            "rim": rim, "line": HOLE_LINE, "notes": list(HOLE_NOTES)}
 
 
 # --- the command -----------------------------------------------------------------------
@@ -804,7 +852,8 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
 
     With hole_mm (colored_flat.hole_mm), step 2b of the module docstring: a round
     through-hole of that diameter is placed on S (tdmg.hanging_hole.place_hole) and cut
-    from S after the fine map is final and before color_regions, so every body has it; it
+    from S after the fine map is final and before color_regions, so every body has it;
+    the fine map is then cleaned at the hole's rim (tdmg.hole_rim.clean_rim); it
     is recorded (the hole block and identity.params.hole, only then) and measured by
     F2.hole_diameter and F3.hole_wall (hole_checks), which the required set then holds
     (colored_required_checks).
@@ -906,6 +955,15 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     hole, hole_grid = None, None
     wall = float(rules[WALL_RULE].default)
     least = float(rules[HOLE_RULE].default)
+    # The opening at the hole's rim (tdmg.hole_rim): the larger of the cleanup's opening
+    # and color.outline.trace_edge_width, the width measured to print at an edge, for
+    # every plan (controller's decision 2026-12-02, after a 0.48 mm red piece at the
+    # rim of roadie-holiday-ornament did not print; the traced outline record's addendum
+    # "The outer edge").
+    rim_rules = {opening_param["rule"]: opening, EDGE_RULE: float(rules[EDGE_RULE].default)}
+    rim_opening = max(rim_rules.values())
+    rim_opening_px = rim_opening / plan.record["mm_per_px"]
+    halo_opening_px = opening / plan.record["mm_per_px"]
     try:
         _, transform, parts, cleaning = silhouette(mask, plan.width_mm, sigma, opening,
                                                    island, image_box=True)
@@ -946,7 +1004,24 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
                                   min_diameter_mm=least)
             except HoleError as e:
                 raise ColoredFlatError(f"the hanging hole: {e}") from None
-            region = shapely.difference(region, hole.polygon)
+            unholed, region = region, shapely.difference(region, hole.polygon)
+            # The rim (tdmg.hole_rim; design addendum 2026-12-02): the fine map cleaned
+            # again around the hole, with the hole counted as outside, at the plan's scale
+            # (the trace's opening_px and edge_width_px; without trace, no line to widen).
+            try:
+                rim = clean_rim(fine, plan.supersample, region_mm=unholed, holed_mm=region,
+                                hole_mm=hole.polygon, transform=transform,
+                                opening_px=rim_opening_px, halo_opening_px=halo_opening_px,
+                                line_index=None if trace is None else trace["line_index"],
+                                edge_px=None if trace is None else trace["edge_width_px"],
+                                fixed=(GAP,))
+            except RimCheckError as e:
+                # The postcondition (tdmg.hole_rim.check_thin): never build such a map.
+                x, y = _fine_to_mm(e.at_px, plan.supersample, transform)
+                raise ColoredFlatError(
+                    f"the cleanup around the hanging hole would leave a color piece too thin "
+                    f"to print, at ({x:.2f}, {y:.2f}) mm; try another hole diameter") from None
+            fine = rim.fine
         regions = color_regions(fine, plan.supersample, transform, region,
                                 n_colors=len(plan.palette), base_index=plan.base_index,
                                 thin_width_mm=opening)
@@ -1057,7 +1132,10 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
                                                  *holed, slicer_check()],
                 "glue": glue_result["assembly"] + [slicer_check()] if build_glue else []}
     required = colored_required_checks(build_glue, hole is not None)
-    hole_block = None if hole is None else hole_record(hole, transform, wall, least)
+    hole_block = None if hole is None else hole_record(
+        hole, transform, wall, least,
+        rim_record(rim, rim_opening, rim_opening_px, halo_opening_px,
+                   None if trace is None else trace["edge_width_px"]))
     all_checks = [CheckResult(**c) for b in body_rows for c in b["checks"]]
     all_checks += [c for route in ROUTES for c in assembly[route]]
 
@@ -1099,6 +1177,14 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
     if hole is not None:
         # Only with a hanging hole, so a record without one keeps its identity and id.
         params["hole"] = {"diameter_mm": hole.diameter_mm, "segments": HOLE_SEGMENTS,
+                          # The rim's method and what binds its pixel widths: the plan's
+                          # scale and supersample (Codex's review, Medium 2).
+                          "rim": {"method": RIM_METHOD,
+                                  "mm_per_px": plan.record["mm_per_px"],
+                                  "supersample": plan.supersample,
+                                  "opening_mm": {"value": rim_opening, "rules": rim_rules},
+                                  "halo_opening_mm": {"value": opening,
+                                                      "rule": opening_param["rule"]}},
                           "wall_mm": {"value": wall, "rule": WALL_RULE},
                           "min_diameter_mm": {"value": least, "rule": HOLE_RULE,
                                               "conditions": depth}}
@@ -1128,13 +1214,16 @@ def make_colored_flat(selection_dir, colors_dir, out_dir, *, thickness_mm, width
             "width_px": line_width_px, "method": lines["method"],
             "centre_method": CENTRE_LINES_METHOD, "centre_lines": centres}}),
         # Under outlines trace only: the traced line on the fine map. line_index, line_hex,
-        # traced_width_mm and grow_mm are the plan's trace block's; drawn_px, grown_px and
-        # cleaned_px are the trace's counts in fine pixels (tdmg.color_trace.Traced).
+        # traced_width_mm, grow_mm and edge_width_mm (the line's least width at the
+        # model's outer edge) are the plan's trace block's; drawn_px, grown_px, edge_px
+        # (widened at the outer edge) and cleaned_px are the trace's counts in fine pixels
+        # (tdmg.color_trace.Traced).
         **({} if trace is None else {"trace": {
             "method": trace["method"], "line_index": trace["line_index"],
             "line_hex": trace["line_hex"], "traced_width_mm": trace["traced_width_mm"],
-            "grow_mm": trace["grow_mm"], "drawn_px": traced.drawn_px,
-            "grown_px": traced.grown_px, "cleaned_px": traced.cleaned_px}}),
+            "grow_mm": trace["grow_mm"], "edge_width_mm": trace["edge_width_mm"],
+            "drawn_px": traced.drawn_px, "grown_px": traced.grown_px,
+            "edge_px": traced.edge_px, "cleaned_px": traced.cleaned_px}}),
         # With a hanging hole only (hole_record).
         **({} if hole_block is None else {"hole": hole_block}),
         "bodies": body_rows,

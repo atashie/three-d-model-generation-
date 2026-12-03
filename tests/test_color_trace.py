@@ -7,11 +7,13 @@ from scipy import ndimage
 
 from tdmg.color_outline import stroke_width_px
 from tdmg.color_trace import (
+    EDGE_RULE,
     TRACE_METHOD,
     WIDTH_PERCENTILE_RULE,
     TraceError,
     TraceMaps,
     classify_fine,
+    edge_band,
     fine_inside,
     grow_line,
     nearest_kept,
@@ -54,7 +56,8 @@ def run(rgb, labels, **kw):
     h, w = labels.shape
     args = {"cutout_rgb": rgb, "mask": np.ones((h, w), bool),
             "inside": np.ones((h * S, w * S), bool), "palette_rgb": PALETTE,
-            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0}
+            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0,
+            "edge_px": 0.0}
     args.update(kw)
     return trace_line(fine_of(labels), S, **args)
 
@@ -130,7 +133,7 @@ def test_pixels_outside_the_silhouette_and_the_input_are_unchanged():
     before = fine.copy()
     t = trace_line(fine, S, cutout_rgb=rgb, mask=np.ones((h, w), bool), inside=inside,
                    palette_rgb=PALETTE, line_index=LINE, blur_px=0.8, grow_px=1.0,
-                   opening_px=1.0)
+                   opening_px=1.0, edge_px=0.0)
     assert np.array_equal(fine, before)
     assert t.fine.dtype == fine.dtype and not t.fine.flags.writeable
     assert np.array_equal(t.fine[~inside], fine[~inside])
@@ -164,7 +167,7 @@ def test_a_supersample_that_is_not_a_power_of_two_is_refused():
         trace_line(np.zeros((30, 30), np.uint8), 3, cutout_rgb=rgb,
                    mask=np.ones((10, 10), bool), inside=np.ones((30, 30), bool),
                    palette_rgb=PALETTE, line_index=LINE, blur_px=0.8, grow_px=0.0,
-                   opening_px=1.0)
+                   opening_px=1.0, edge_px=0.0)
 
 
 def test_classify_fine_ignores_the_black_outside_the_mask():
@@ -207,7 +210,8 @@ def test_fine_inside_does_not_prepare_the_callers_geometry():
 
 
 @pytest.mark.parametrize("bad", [{"blur_px": -1.0}, {"grow_px": float("nan")},
-                                 {"opening_px": 0.0}, {"line_index": 3}])
+                                 {"opening_px": 0.0}, {"line_index": 3},
+                                 {"edge_px": -0.5}, {"edge_px": float("inf")}])
 def test_bad_arguments_are_refused(bad):
     h, w = 10, 10
     with pytest.raises(TraceError):
@@ -217,7 +221,8 @@ def test_bad_arguments_are_refused(bad):
 def _trace_kw(h=10, w=10):
     return {"cutout_rgb": np.zeros((h, w, 3), np.uint8), "mask": np.ones((h, w), bool),
             "inside": np.ones((h * S, w * S), bool), "palette_rgb": PALETTE,
-            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0}
+            "line_index": LINE, "blur_px": 0.8, "grow_px": 0.0, "opening_px": 1.0,
+            "edge_px": 0.0}
 
 
 @pytest.mark.parametrize("change", [
@@ -410,7 +415,7 @@ def test_trace_maps_give_the_same_trace_as_computing_them_inside():
     assert isinstance(maps, TraceMaps)
     assert not maps.inside.flags.writeable and not maps.classified.flags.writeable
     block = {"method": TRACE_METHOD, "line_index": LINE, "blur_px": 0.8,
-             "grow_px": 1.0, "opening_px": 1.0}
+             "grow_px": 1.0, "opening_px": 1.0, "edge_width_px": 0.0}
     fine = fine_of(np.zeros((h, w), np.int32))
     kw = {"cutout_rgb": rgb, "mask": mask, "region_mm": region, "transform": transform,
               "palette_rgb": PALETTE}
@@ -445,7 +450,7 @@ def test_maps_made_with_other_values_are_refused(other):
     mask = np.ones((h, w), bool)
     region, transform = _region_transform(h, w)
     block = {"method": TRACE_METHOD, "line_index": LINE, "blur_px": 0.8,
-             "grow_px": 1.0, "opening_px": 1.0}
+             "grow_px": 1.0, "opening_px": 1.0, "edge_width_px": 0.0}
     made = {"supersample": S, "blur_px": 0.8, "palette_rgb": PALETTE,
             "transform": transform}
     if other == "supersample":
@@ -476,3 +481,124 @@ def test_trace_maps_keep_copies_of_their_values():
     pal[0] = (1, 2, 3)
     transform["x0_px"] += 1.0
     assert np.array_equal(maps.palette_rgb, PALETTE) and maps.transform != transform
+
+
+# --- the outer edge (docs/plans/2026-12-01-traced-outline-design.md, "Addendum 2026-12-02:
+# the outline along the model's outer edge") ----------------------------------------------
+
+def _edge_case(h=100, w=120, edge=100, rows=(20, 81), line_cols=10):
+    """inside: the columns left of `edge`; the line: `line_cols` px along the edge on rows
+    [rows[0], rows[1]); every other inside pixel is not line."""
+    inside = np.zeros((h, w), bool)
+    inside[:, :edge] = True
+    line = np.zeros((h, w), bool)
+    line[rows[0]:rows[1], edge - line_cols:edge] = True
+    return line, inside
+
+
+def test_edge_band_widens_a_line_at_the_edge_to_the_width_and_no_further():
+    line, inside = _edge_case()
+    # The array's own edges are not S's edge here (else rows near the top are nearer the
+    # frame above them, which the line does not touch).
+    band = edge_band(line, inside, 30.0, beyond_outside=False)
+    assert not (band & line).any() and not (band & ~inside).any()
+    # Pixel centres within 30 + 3 sqrt(2) / 2 of the outside column's centres (column
+    # 100): columns 68 to 99, 32 px, so the line is at least 30 px wide from the edge.
+    widened = band | line
+    for i in range(20, 81):
+        cols = np.flatnonzero(widened[i])
+        assert cols.min() == 68 and cols.max() == 99, i
+    # Along the edge it reaches one pixel past the line's contact (the 8-neighbours of the
+    # line's edge pixels), and no further.
+    assert np.flatnonzero(band.any(axis=1)).tolist() == list(range(19, 82))
+
+
+def test_edge_band_leaves_a_line_that_does_not_reach_the_edge():
+    line, inside = _edge_case()
+    line[:, 99] = False                          # one pixel of another color at the edge
+    assert not edge_band(line, inside, 30.0).any()
+
+
+def test_edge_band_is_empty_at_width_zero():
+    line, inside = _edge_case()
+    assert not edge_band(line, inside, 0.0).any()
+
+
+def test_beyond_the_array_is_outside_unless_told_otherwise():
+    line = np.zeros((60, 80), bool)
+    line[:, :4] = True                           # along the array's left edge
+    inside = np.ones((60, 80), bool)
+    band = edge_band(line, inside, 10.0)
+    # Centres within 10 + 3 sqrt(2) / 2 of the frame column -1: columns 0 to 11, on the
+    # rows nearer the left frame than the top and bottom frames (which it does not touch
+    # beyond column 4).
+    assert (band | line)[12:48, :12].all() and not band[:, 12:].any()
+    assert not edge_band(line, inside, 10.0, beyond_outside=False).any()
+
+
+def test_only_the_given_contact_pixels_widen_the_line():
+    # A square hole in the middle of S: the line touches both the hole and S's edge, but
+    # only the hole's pixels are contacts.
+    h, w = 80, 80
+    inside = np.ones((h, w), bool)
+    hole = np.zeros((h, w), bool)
+    hole[30:50, 30:50] = True
+    inside[hole] = False
+    line = np.zeros((h, w), bool)
+    line[25:30, :] = True                        # along the hole's top, to the array edge
+    band = edge_band(line, inside, 8.0, contact=hole)
+    assert band.any()
+    assert not band[:, :20].any() and not band[:, 60:].any()   # not at the array's edges
+    assert (band | line)[20:30, 31:49].all()      # 8 + 2.12 above the hole's top row
+    assert not band[:19].any()
+
+
+def test_edge_band_does_not_depend_on_the_band_size():
+    rng = np.random.default_rng(5)
+    inside = ndimage.binary_opening(rng.random((150, 140)) > 0.25, iterations=3)
+    line = inside & ndimage.binary_dilation(rng.random((150, 140)) > 0.995, iterations=4)
+    a = edge_band(line, inside, 12.5, _band_rows=7)
+    b = edge_band(line, inside, 12.5, _band_rows=100_000)
+    assert a.any() and np.array_equal(a, b)
+
+
+def test_edge_band_covers_the_width_from_a_slanted_edge():
+    """S's edge at 30 degrees: every inside pixel whose square comes within M of the edge,
+    away from the ends of the line's contact, ends as line."""
+    h, w, m = 160, 160, 20.0
+    poly = shapely.Polygon([(-50, -50), (-50, 300), (100, 300), (100 + 350 * np.tan(
+        np.radians(30)), -50)])
+    i, j = np.mgrid[0:h, 0:w]
+    inside = shapely.contains_xy(poly, j + 0.5, i + 0.5)
+    edge_dist = shapely.distance(poly.exterior, shapely.points(j + 0.5, i + 0.5))
+    line = inside & (edge_dist <= 3.0)           # a 3 px line along the edge
+    widened = edge_band(line, inside, m) | line
+    squares_near = inside & (edge_dist <= m + np.sqrt(2) / 2)
+    core = (i >= 20) & (i < h - 20) & (j < w - 2)   # away from the array's edges
+    assert widened[squares_near & core].all()
+    assert not widened[inside & (edge_dist > m + 2 * np.sqrt(2)) & core].any()
+
+
+def test_trace_line_widens_the_line_only_at_the_edge():
+    h, w = 40, 60
+    rgb = np.full((h, w, 3), WHITE, np.uint8)
+    rgb[:, 27:30] = GREEN                        # a 3 px line ending at S's edge (col 30)
+    rgb[:, 10:13] = GREEN                        # a 3 px line inside S
+    labels = np.zeros((h, w), np.int32)
+    inside = np.zeros((h * S, w * S), bool)
+    inside[:, :30 * S] = True
+    plain = run(rgb, labels, inside=inside)
+    wide = run(rgb, labels, inside=inside, edge_px=6.0)
+    rows = slice(8 * S, (h - 8) * S)
+    assert plain.edge_px == 0 and wide.edge_px > 0
+    for i in range(8 * S, (h - 8) * S):
+        a, b = edges(wide.fine[i, 20 * S:] == LINE)
+        assert b + 20 * S == 30 * S and b - a >= 6 * S
+    # The inner line and everything outside S are as without the edge width.
+    assert np.array_equal(wide.fine[rows, :20 * S], plain.fine[rows, :20 * S])
+    assert np.array_equal(wide.fine[:, 30 * S:], plain.fine[:, 30 * S:])
+
+
+def test_the_edge_rule_is_named_for_the_colors_identity():
+    assert EDGE_RULE == "color.outline.trace_edge_width"
+    assert TRACE_METHOD == "traced-outline/3"

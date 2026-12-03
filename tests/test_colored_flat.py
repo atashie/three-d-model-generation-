@@ -1267,8 +1267,8 @@ def test_the_build_uses_exactly_the_previewed_fine_map(traced_build):
     _, _, _, maps, _ = traced_build
     preview, build = maps
     assert np.array_equal(preview.fine, build.fine)
-    assert (preview.drawn_px, preview.grown_px, preview.cleaned_px) == \
-        (build.drawn_px, build.grown_px, build.cleaned_px)
+    assert (preview.drawn_px, preview.grown_px, preview.edge_px, preview.cleaned_px) == \
+        (build.drawn_px, build.grown_px, build.edge_px, build.cleaned_px)
 
 
 def test_the_build_reuses_the_verify_rebuilds_maps(traced_build):
@@ -1320,9 +1320,13 @@ def test_the_traced_line_is_an_inlay_and_there_is_no_glue_route(traced_build):
         "method": plan["trace"]["method"], "line_index": li,
         "line_hex": plan["trace"]["line_hex"],
         "traced_width_mm": plan["trace"]["traced_width_mm"],
-        "grow_mm": plan["trace"]["grow_mm"], "drawn_px": build.drawn_px,
-        "grown_px": build.grown_px, "cleaned_px": build.cleaned_px}
+        "grow_mm": plan["trace"]["grow_mm"],
+        "edge_width_mm": plan["trace"]["edge_width_mm"], "drawn_px": build.drawn_px,
+        "grown_px": build.grown_px, "edge_px": build.edge_px,
+        "cleaned_px": build.cleaned_px}
     assert rec["trace"]["drawn_px"] > 0
+    # The cartoon's black outline runs along the model's edge, so the edge widens it.
+    assert rec["trace"]["edge_px"] > 0
 
 
 def test_top_png_shows_the_line_where_regions_png_does(traced_build):
@@ -1571,3 +1575,128 @@ def test_slice_accepts_a_holed_record(holed):
     # (tests/test_color_slice.py slices a holed folder with the fake slicer).
     record, _, _ = read_colored(holed[1])
     assert {"F2.hole_diameter", "F3.hole_wall"} <= set(record["required_checks"])
+
+
+# --- the hole's rim (docs/plans/2026-12-01-hanging-hole-design.md, "Addendum 2026-12-02:
+# the colors at the hole's edge") ---------------------------------------------------------
+
+def _rim_run(sel, colors, out, hole_mm):
+    """make_colored_flat with every clean_rim call's input fine map and result captured."""
+    calls = []
+    real = cf.clean_rim
+
+    def capture(fine, *a, **k):
+        calls.append((np.array(fine), real(fine, *a, **k)))
+        return calls[-1][1]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "clean_rim", capture)
+        rec = make_colored_flat(sel, colors, out, thickness_mm=3.0, hole_mm=hole_mm)
+    return rec, calls
+
+
+def test_the_rim_is_cleaned_near_the_hole_only_and_recorded(plan, tmp_path):
+    sel, colors, _ = plan
+    rec, calls = _rim_run(sel, colors, tmp_path / "out", 5.0)
+    assert len(calls) == 1
+    before, rim = calls[0]
+    r0, r1, c0, c1 = rim.window
+    changed = rim.fine != before
+    assert not changed[:r0].any() and not changed[r1:].any()
+    assert not changed[:, :c0].any() and not changed[:, c1:].any()
+    block = rec["hole"]["rim"]
+    # The rim's opening is the larger of flat.sliver.opening_width and
+    # color.outline.trace_edge_width, for every plan (controller's decision 2026-12-02);
+    # the halo's is flat.sliver.opening_width.
+    opening = max(RULES["flat.sliver.opening_width"].default,
+                  RULES["color.outline.trace_edge_width"].default)
+    assert opening == 0.55
+    mm_per_px = _plan_mm_per_px(colors)
+    assert block == {"method": "hole-rim/1", "opening_mm": opening,
+                     "opening_px": opening / mm_per_px, "halo_opening_px": 0.4 / mm_per_px,
+                     "edge_width_px": None, "reach_px": rim.reach_px,
+                     "halo_px": rim.halo_px, "halo_cleaned_px": rim.halo_cleaned_px,
+                     "widened_px": 0, "cleaned_px": rim.cleaned_px, "checked": True}
+    # The rim's method and what binds its pixel widths (Codex's review, Medium 2).
+    assert rec["identity"]["params"]["hole"]["rim"] == {
+        "method": "hole-rim/1", "mm_per_px": mm_per_px,
+        "supersample": rec["identity"]["params"]["supersample"],
+        "opening_mm": {"value": opening,
+                       "rules": {"flat.sliver.opening_width": 0.4,
+                                 "color.outline.trace_edge_width": 0.55}},
+        "halo_opening_mm": {"value": 0.4, "rule": "flat.sliver.opening_width"}}
+
+
+def test_no_rim_without_a_hole(plan, tmp_path):
+    sel, colors, _ = plan
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "clean_rim", lambda *a, **k: pytest.fail("clean_rim called"))
+        rec = make_colored_flat(sel, colors, tmp_path / "out", thickness_mm=3.0)
+    assert "hole" not in rec
+
+
+def _plan_mm_per_px(colors):
+    import json
+    return json.loads((colors / "colors.json").read_bytes())["mm_per_px"]
+
+
+def test_a_traced_line_meeting_the_hole_is_widened_at_the_rim(traced_build, tmp_path):
+    plan, _, root, _, _ = traced_build
+    seen = []
+    real = cf.clean_rim
+
+    def capture(fine, *a, **k):
+        seen.append(k)
+        return real(fine, *a, **k)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "clean_rim", capture)
+        rec = make_colored_flat(root / "sel", root / "colors", tmp_path / "out",
+                                thickness_mm=3.0, hole_mm=2.0)
+    (kw,) = seen
+    assert kw["line_index"] == plan["trace"]["line_index"]
+    assert kw["edge_px"] == plan["trace"]["edge_width_px"]
+    block = rec["hole"]["rim"]
+    assert block["edge_width_px"] == plan["trace"]["edge_width_px"]
+    assert block["widened_px"] > 0          # the cartoon's outline meets this hole
+    assert rec["trace"]["edge_width_mm"] == 0.55
+
+
+def test_top_png_away_from_the_hole_is_the_unholed_build_s(traced_build, tmp_path):
+    # top.png equals regions.png's map away from the hole: it equals the build without a
+    # hole (whose top.png shows the previewed map) beyond the rim's halo.
+    _, _, root, _, _ = traced_build
+    rec = make_colored_flat(root / "sel", root / "colors", tmp_path / "out",
+                            thickness_mm=3.0, hole_mm=2.0)
+    height = Image.open(root / "sel" / "mask.png").size[1]    # the legend strip is below
+    a = _png(root / "out" / "top.png")[:height * P]
+    b = _png(tmp_path / "out" / "top.png")[:height * P]
+    assert a.shape == b.shape
+    differ = (a != b).any(axis=2)
+    assert differ.any()
+    h = rec["hole"]
+    cx, cy = h["centre_px"]
+    s = rec["identity"]["params"]["supersample"]
+    # + 1 source px for the storage grid and the display sampling.
+    reach_src = (h["circumradius_mm"] / rec["transform"]["scale_mm_per_px"]
+                 + h["rim"]["halo_px"] / s + 1.0)
+    yy, xx = np.nonzero(differ)
+    assert (np.hypot((xx + 0.5) / P - cx, (yy + 0.5) / P - cy) <= reach_src).all()
+
+
+def test_a_rim_that_fails_its_postcondition_is_refused_in_plain_words(plan, tmp_path):
+    # tdmg.hole_rim.check_thin (Codex's second review of the fixes; the controller's
+    # decision 2026-12-03): the build stops, nothing is written, and the message says
+    # where in model mm and what to try.
+    from tdmg.hole_rim import RimCheckError
+    sel, colors, _ = plan
+
+    def fail(fine, s, **kw):
+        raise RimCheckError("made up", (400, 800))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cf, "clean_rim", fail)
+        with pytest.raises(ColoredFlatError) as e:
+            make_colored_flat(sel, colors, tmp_path / "out", thickness_mm=3.0, hole_mm=5.0)
+    msg = str(e.value)
+    assert msg.startswith("the cleanup around the hanging hole would leave a color piece "
+                          "too thin to print, at (")
+    assert msg.endswith(" mm; try another hole diameter")
+    assert not (tmp_path / "out").exists()

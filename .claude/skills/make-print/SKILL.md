@@ -327,8 +327,14 @@ uv run tdmg job set NAME colors.width_mm=60
      (default 0.5 mm); e is 0 if that line is already as wide. Parts drawn thinner stay
      thinner than `colors.outline_width_mm`, and the cleanup removes any part still
      under the 0.4 mm opening (`flat.sliver.opening_width`). Lines stay smooth and in
-     place. Built 2026-12-02
-     (`docs/plans/2026-12-01-traced-outline-design.md`).
+     place. Where the line runs along the model's outer edge, it is at least 0.55 mm
+     wide, measured from the edge (`color.outline.trace_edge_width`): there it can only
+     grow inward, and narrower than that OrcaSlicer printed no bead on
+     `roadie-holiday-ornament`. Built 2026-12-02
+     (`docs/plans/2026-12-01-traced-outline-design.md` and its addendum).
+   - **Face up is the face to expect** for a traced plan. The 0.55 mm edge width was
+     measured for face up; face down, the first layer needed about 0.70 mm, so a traced
+     plan is expected to be NOT CERTIFIED face down. Say this before the build.
    - Find the line's color number in `regions.png` (the extracted colors' list) and set
      `colors.outline_color` to it. Set `colors.extract` to the number of colors including
      the line, so the soft fringe between the line and a color does not become a color of
@@ -344,8 +350,8 @@ uv run tdmg job set NAME colors.width_mm=60
    - What `regions.png` shows: the traced line, exactly as it will be built. The line's
      palette row says "traced line" ("traced line (not in labels.png)" when it was added
      as a color of its own). A legend row gives the line's width as traced, how much it
-     was thickened per side, and the least width. The line is one of the colors, so it
-     takes an AMS slot.
+     was thickened per side, the least width, and the width along the model's edge
+     (0.55 mm). The line is one of the colors, so it takes an AMS slot.
    - Say what is lost: a color narrower than 0.4 mm between two lines becomes line (on
      the ornament, the pointed red feather and tail tips), and a line drawn much thinner
      than the rest may still be cleaned away. A plan with a traced line has no glue
@@ -394,7 +400,13 @@ uv run tdmg job set NAME colors.width_mm=60
    - The hole goes on the vertical line through the model's balance point, as high as
      it fits with 0.9 mm of plastic (`fdm.wall.min_thickness`) to every edge, so the
      model hangs level. That may not be the highest point of the model. The hole is
-     plain: no outline ring around it.
+     plain: no outline ring around it. A color strip left too thin to print at the
+     hole's edge (under 0.55 mm) takes the nearest other color, and a traced line that
+     meets the hole is widened to 0.55 mm there, as at the outer edge.
+   - If that cleanup would still leave a new color piece too thin to print, the build
+     stops: "the cleanup around the hanging hole would leave a color piece too thin to
+     print, at (x, y) mm; try another hole diameter". Ask the owner for another
+     diameter; do not pick one.
    - If it does not fit there, the build stops and names the largest diameter that fits.
      It also stops if the hole fits only below the balance point (the model would hang
      upside down). Ask the owner for a new number; do not pick one.
@@ -424,7 +436,8 @@ Show the owner what was built:
 - with a hanging hole: point at the hole in `top.png` (it shows the grey checker
   background). Its legend row gives the diameter, the centre and the plastic to the
   edge. `regions.png` has no hole: the hole is cut after the colors, so `top.png` is the
-  first image that shows it.
+  first image that shows it. Around the hole `top.png` can differ from `regions.png`:
+  the colors at the hole's edge were cleaned again.
 
 ## Step 8: explain the verdict and how to print
 

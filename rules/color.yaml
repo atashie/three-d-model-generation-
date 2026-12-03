@@ -179,6 +179,51 @@
       claim: "The owner's verbatim approval (2026-12-02) of setting the growth from the thinnest 5% of the traced line, with 4 extracted colors for the job. A preference, not a measurement."
   notes: "A hypothesis, so its evidence is marked untested (tests/test_rules.py), although the README's numbers are software measurements (no print). Tuned on one image (roadie-holiday-ornament, extract 4) to reproduce the approved prototype v2.py's growth; untested on other images, and the README records only the 5th and the 50th percentile. Lines drawn thinner than the 5th percentile of the traced line's width still grow by too little, and the cleanup can still remove them. Whether the grown line prints cleanly is untested."
 
+- id: color.outline.trace_edge_width
+  kind: tool_limit
+  summary: "Under `outlines: trace`, the least width of the traced line where it meets the model's outer edge (or the rim of a hanging hole), measured inward from that edge. Wherever the line touches the edge, the line is widened inward to this width, because the growth is clipped to the model and so leaves the line narrower than outline_width_mm there. Lines inside the model are not changed. With a hanging hole, for every plan (traced or not), the colors at the hole's rim are opened at the larger of this width and flat.sliver.opening_width, so a piece of any color narrower than this at the rim takes its nearest kept color."
+  unit: mm
+  default: 0.55
+  scales_with_model: false
+  applies_to: {color: [C2]}
+  evidence:
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "outer edge is 0.40-0.45 mm wide where W is 0.5 mm."
+      provenance: primary
+      validation: measured
+      claim: "Our own software measurement (no print) on roadie-holiday-ornament (trace, 0.5 mm, 60 mm, 3 mm, a 5 mm hole): the traced line along the model's outer edge is 0.40-0.45 mm wide where outline_width_mm is 0.5 mm, because its growth is clipped to the model."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "0.45-0.50 mm, 3.5% at 0.50-0.55 mm and 0% at 0.55 mm and above."
+      provenance: primary
+      validation: measured
+      claim: "On the skin layers of that build, sliced with the pinned OrcaSlicer 2.5.0 A1 profile (classic walls, detect_thin_wall = 0), the share of the line's edge samples over the F3.edge_coverage allowance falls with the line's local width: 90% at 0.40-0.45 mm, 61% at 0.45-0.50, 3.5% at 0.50-0.55 and 0% at 0.55 mm and above."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "13,372 samples face up (z 2.6) and 0.4% of 13,202 face down (z 0.4) were over the"
+      provenance: primary
+      validation: measured
+      claim: "In the build at outline_width_mm 0.6 the 0.55-0.60 mm bin was not quite clean on the skin layers: 0.5% of its samples face up and 0.4% face down were over the allowance, and 0% from 0.60 mm. 0.55 mm is the edge of the measured range, not a margin above it."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "0% only from 0.70 mm."
+      provenance: primary
+      validation: measured
+      claim: "The face-down first layer (allowance 0.275 mm) is over the allowance in most bins up to 0.60 mm and reaches 0% only from 0.70 mm, so this width does not cover face down."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "In the fix build face up (z 2.6 mm), the traced line (T1) had 0 of 44,807 edge samples over the allowance, 36,389 of them at 0.55-0.60 mm."
+      provenance: primary
+      validation: measured
+      claim: "With the line widened to this width at the outer edge (traced-outline/3), the same image sliced with the pinned OrcaSlicer 2.5.0 profile had no edge sample of the line over the F3.edge_coverage allowance face up, 36,389 of its 44,807 samples being at 0.55-0.60 mm. Software only."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "At the hole's rim face up (z 2.6 mm), 21 red edge samples were over the allowance: 9 on a red piece 0.48 mm wide and 12 on narrower red (0.06-0.39 mm)."
+      provenance: primary
+      validation: measured
+      claim: "With the line widened at the outer edge and the rim opened at 0.4 mm, the only face-up edge samples over the allowance were red at the hanging hole's rim, on a piece 0.48 mm wide (kept by the 0.4 mm opening) and narrower red: a piece of a color other than the line, narrower than this width at an edge, also went unprinted. Software only, one piece on one image."
+    - ref: research/verification/2026-12-01-traced-outline/README.md
+      locator: "\"Fix outer edge + hole (Recommended)\". Face up is the target face."
+      provenance: unverified
+      validation: untested
+      claim: "The owner's verbatim choice (2026-12-02) of widening the line at the outer edge and cleaning the hole's rim, over a wider outline everywhere or printing as is. A choice, not a measurement."
+  notes: "A tool limit, not a physical printing rule: it is OrcaSlicer 2.5.0's behaviour with the pinned A1 profile (classic walls, detect_thin_wall = 0, 0.42 mm outer wall lines), measured in software, and must be re-measured when the slicer or the profile changes. In mm, not pixels, because it is a printed width; the trace converts it to source pixels at the plan's scale, as its other widths. It also sets the opening at a hanging hole's rim (the larger of it and flat.sliver.opening_width, for every plan; the controller's decision of 2026-12-02). Measured on one image with the pinned OrcaSlicer 2.5.0 A1 profile, by software only, on the traced line at the outer edge and on one red piece at the hole's rim: printing is untested. Face up is the target face: the face-down first layer needs about 0.70 mm and is not covered. 0.55 mm is the lower edge of the first width bin with no sample over the allowance in the 0.5 mm build; in the 0.6 mm build 0.5% of the 0.55-0.60 mm samples were still over it. It must stay above flat.sliver.opening_width, or the cleanup could remove the widened band."
+
 - id: color.lines.width
   kind: hypothesis
   summary: "Default width at which `thin_lines: widen` draws a thin line that lies inside one other color (a drawn line, such as the red lines on a brown turkey). The line is drawn on the smoothed fine map, after cleanup and smoothing. The config key line_width_mm overrides it."

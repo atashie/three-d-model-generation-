@@ -63,6 +63,28 @@ width and thickness, and gate the written STL. The multicolor version
     buffer was not conservative (GEOS rounds its fillet step), so the valid centres are
     computed exactly on the line, segment by segment, with the margin
     R + wall + 2 × snap + vd.
+  - **The colors at the rim are cleaned again** (design addendum 2026-12-02,
+    `tdmg.hole_rim`, `hole-rim/1`). Cut after the colors, the hole left a thin red
+    crescent between it and the traced black line on `roadie-holiday-ornament`, which
+    OrcaSlicer did not print: at outline widths 0.8 mm (face up) and 1.0 mm (both faces)
+    it was the only `F3.edge_coverage` failure left. The owner chose "Fix outer edge +
+    hole (Recommended)" (2026-12-02). After the hole is placed, the fine map is opened
+    again near the hole with the hole counted as outside, at the larger of
+    `flat.sliver.opening_width` and `color.outline.trace_edge_width` (the controller's
+    decision of 2026-12-02, after a 0.48 mm red piece at the rim, wider than the 0.4 mm
+    opening, went unprinted). Under trace a line meeting the rim is first widened as at
+    the outer edge. Only thin pieces that touch the hole are cut, so a 0.5 mm line beside
+    it keeps its width (Codex's review of the fixes found a 0.20 mm neck when it was
+    cut). Each removed pixel takes the nearest pixel of another color that stays, or a
+    kept pixel of its own color, on the whole map. The ring beside the rim is then
+    cleaned once at `flat.sliver.opening_width`; repeating that until stable crept or
+    oscillated. A postcondition (`check_thin`) then refuses the hole if the output has a
+    new piece that a 0.4 mm opening removes whole or splits (Codex's second review: the
+    fill can make necks and islands on adversarial maps; the controller's decision of
+    2026-12-03 to check rather than repair). Only pixels within the halo's reach of the hole change, so `top.png`
+    equals `regions.png` except at the hole. It does not depend on trace: a thin strip of
+    any color at the rim does not print either, so every holed plan gets the cleanup.
+    Holed records changed bytes with it (unreleased); records without a hole did not.
 - **Roadie's roughness (open):** the owner said "oddie is perfect, roadie is close but
   still a bit too rough. But this is fine for now" (2026-11-10). Options, untested: a
   per-image `--smooth-px`, or a better source image.

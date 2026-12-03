@@ -62,7 +62,13 @@ from tdmg.color_outline import (
     shade_pairs,
 )
 from tdmg.color_plan import FATES
-from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, WIDTH_PERCENTILE_RULE, TraceMaps
+from tdmg.color_trace import (
+    BLUR_RULE,
+    EDGE_RULE,
+    TRACE_METHOD,
+    WIDTH_PERCENTILE_RULE,
+    TraceMaps,
+)
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     ENVIRONMENT_KEYS,
@@ -126,7 +132,8 @@ TRACE_METHODS = {**SUPPORTED_METHODS, "trace": TRACE_METHOD}
 # written with sorted keys, so only the set is checked).
 TRACE_KEYS = ("method", "line_index", "line_hex", "core", "appended", "traced_width_px",
               "width_percentile", "traced_width_mm", "width_mm", "grow_mm", "grow_px",
-              "blur_px", "opening_px", "rules", "silhouette", "traced_after", "notes")
+              "blur_px", "opening_px", "edge_width_mm", "edge_width_px", "rules",
+              "silhouette", "traced_after", "notes")
 
 
 def supported_methods(settings) -> dict:
@@ -304,7 +311,9 @@ def verify_colors(colors_dir, selection_dir, *, check_preview: bool = True,
     The trace block (_check_trace) is present exactly under outlines trace, with exactly
     the keys of TRACE_KEYS; its method, rules (the identity's), blur_px, width_percentile
     (color.outline.trace_width_percentile, the identity's), opening_px
-    (flat.sliver.opening_width / mm_per_px), traced_width_px (a finite number above 0; its
+    (flat.sliver.opening_width / mm_per_px), edge_width_mm (color.outline.trace_edge_width,
+    the identity's) and edge_width_px (edge_width_mm / mm_per_px), traced_width_px (a
+    finite number above 0; its
     value is the rebuild's, the traced line's width at width_percentile) and
     traced_width_mm, width_mm (settings.outline_width_mm), grow_mm and grow_px (their
     formula, exactly), line_index and line_hex (a palette entry with the core's hex), core
@@ -723,6 +732,11 @@ def _check_trace(record: dict, settings: dict, rules: dict, mm_per_px: float,
         raise _trace_inconsistent(f"width_percentile must be {WIDTH_PERCENTILE_RULE}")
     if type(block["opening_px"]) is not float or block["opening_px"] != opening_mm / mm_per_px:
         raise _trace_inconsistent("opening_px must be flat.sliver.opening_width / mm_per_px")
+    edge = block["edge_width_mm"]
+    if type(edge) is not float or edge != rules[EDGE_RULE]:
+        raise _trace_inconsistent(f"edge_width_mm must be {EDGE_RULE}")
+    if type(block["edge_width_px"]) is not float or block["edge_width_px"] != edge / mm_per_px:
+        raise _trace_inconsistent("edge_width_px must be edge_width_mm / mm_per_px")
     outline = record["outline"]
     # traced_width_px is measured on the traced line (tdmg.color_trace.traced_width_px, at
     # width_percentile); its form is checked here and its value by the rebuild, exactly.

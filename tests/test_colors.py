@@ -39,7 +39,7 @@ from tdmg.color_outline import (
     THIN_SHARE_RULE,
     handle_outlines,
 )
-from tdmg.color_trace import BLUR_RULE, TRACE_METHOD, WIDTH_PERCENTILE_RULE
+from tdmg.color_trace import BLUR_RULE, EDGE_RULE, TRACE_METHOD, WIDTH_PERCENTILE_RULE
 from tdmg.colors import (
     COLORS_ALGORITHM_VERSION,
     GAP_DISPLAY_RGB,
@@ -2728,7 +2728,8 @@ def test_widen_has_no_notice(lined):
 
 TRACE_KEYS = ["method", "line_index", "line_hex", "core", "appended", "traced_width_px",
               "width_percentile", "traced_width_mm", "width_mm", "grow_mm", "grow_px",
-              "blur_px", "opening_px", "rules", "silhouette", "traced_after", "notes"]
+              "blur_px", "opening_px", "edge_width_mm", "edge_width_px", "rules",
+              "silhouette", "traced_after", "notes"]
 
 
 def soft_cartoon(pupil=True):
@@ -2771,14 +2772,16 @@ def test_trace_record_block_identity_and_schema(traced):
     sel, out, rec = traced
     assert rec["schema"] == "tdmg.colors/6"
     assert rec["methods"]["trace"] == TRACE_METHOD == rec["identity"]["methods"]["trace"]
-    assert TRACE_METHOD == "traced-outline/2"          # w is the rule's percentile (2026-12-02)
+    assert TRACE_METHOD == "traced-outline/3"          # the outer edge widened (2026-12-02)
     rules = rec["identity"]["rules"]
     assert rules[BLUR_RULE] == 0.8 and rules["flat.smooth.sigma_px"] == 2.5
-    assert rules[WIDTH_PERCENTILE_RULE] == 5.0
+    assert rules[WIDTH_PERCENTILE_RULE] == 5.0 and rules[EDGE_RULE] == 0.55
     b = rec["trace"]
     assert b["width_percentile"] == 5.0 and type(b["width_percentile"]) is float
     assert b["rules"] == {BLUR_RULE: 0.8, WIDTH_PERCENTILE_RULE: 5.0,
-                          "flat.smooth.sigma_px": 2.5}
+                          "flat.smooth.sigma_px": 2.5, EDGE_RULE: 0.55}
+    assert b["edge_width_mm"] == 0.55 and type(b["edge_width_mm"]) is float
+    assert b["edge_width_px"] == 0.55 / rec["mm_per_px"]
     assert sorted(b) == sorted(TRACE_KEYS)     # colors.json is written with sorted keys
     o = rec["outline"]
     assert b["line_hex"] == o["core_hex"] and b["core"] == o["core"]
@@ -2874,7 +2877,8 @@ def test_the_preview_draws_exactly_the_traced_fine_map(traced, tmp_path, monkeyp
 @pytest.mark.parametrize("field, value", [
     ("grow_mm", 0.0), ("line_index", 0), ("appended", True), ("blur_px", 1.0),
     ("traced_width_px", 3.0), ("width_percentile", 50.0), ("width_percentile", 5),
-    ("opening_px", 1.0), ("method", "traced-outline/1")])
+    ("opening_px", 1.0), ("method", "traced-outline/2"), ("edge_width_mm", 0.5),
+    ("edge_width_px", 1.0), ("edge_width_mm", 1)])
 def test_verify_refuses_a_tampered_trace_block(traced, tmp_path, field, value):
     sel, out, _rec = traced
     bad = tmp_path / "bad"
@@ -2938,7 +2942,8 @@ def test_trace_text_in_the_legend_the_extracted_rows_and_the_cli(traced):
     assert row == (f"traced line {b['line_hex']}: width {b['traced_width_px']:.2f} "
                    f"px ({b['traced_width_mm']:.3f} mm) at percentile 5, thickened "
                    f"{b['grow_mm']:.3f} mm a side "
-                   f"to at least {b['width_mm']:g} mm where drawn that wide, colors opened "
+                   f"to at least {b['width_mm']:g} mm where drawn that wide and "
+                   f"{b['edge_width_mm']:g} mm along the model's edge, colors opened "
                    f"at {b['opening_px'] * rec['mm_per_px']:g} mm on the fine map "
                    "(outlines: trace); untested in print")
     assert row in _colors_lines(rec)

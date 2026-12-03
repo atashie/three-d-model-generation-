@@ -1588,6 +1588,139 @@ def test_the_built_hole_block_is_accepted(holed_colored):
     assert "hole" in record
 
 
+def _with_id(r, change):
+    """change the identity and recompute colorflat_id, so only the hole check can refuse."""
+    from tdmg.colored_flat import colorflat_id
+    change(r["identity"])
+    r["colorflat_id"] = colorflat_id(r["identity"])
+
+
+# The rim (tdmg.hole_rim; docs/plans/2026-12-01-hanging-hole-design.md, "Addendum
+# 2026-12-02: the colors at the hole's edge"): its form and its agreement with the record.
+def _rim_id(change):
+    return lambda r: _with_id(r, lambda i: change(i["params"]["hole"]["rim"]))
+
+
+def _rim_px(key, factor):
+    """Scale one of the rim's pixel widths and recompute reach_px and halo_px from it, so
+    only the binding to the plan's scale can refuse it (Codex's review, Medium 2)."""
+    from tdmg.color_trace import EDGE_SLACK
+
+    def change(r):
+        rim, s = r["hole"]["rim"], r["identity"]["params"]["hole"]["rim"]["supersample"]
+        rim[key] *= factor
+        rim["reach_px"] = max(rim["opening_px"], rim["edge_width_px"] or 0.0) * s + EDGE_SLACK
+        rim["halo_px"] = rim["reach_px"] + rim["halo_opening_px"] * s + EDGE_SLACK
+    return change
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda r: r["hole"].pop("rim"), "does not have the keys"),
+    (lambda r: r["hole"]["rim"].update(method="hole-rim/0"), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].pop("cleaned_px"), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(cleaned_px=-1), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(halo_cleaned_px=1.5), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(checked=False), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].pop("checked"), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(widened_px=True), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(opening_px=0.0), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(reach_px=float("nan")), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(opening_mm="wide"), "has invalid: rim"),
+    (lambda r: r["hole"]["rim"].update(edge_width_px=3.0),
+     "edge_width_px is set exactly when the record has a trace block"),
+    (lambda r: r["hole"]["rim"].update(widened_px=5),
+     "widened_px must be 0 without a line to widen"),
+    (lambda r: r["hole"]["rim"].update(reach_px=r["hole"]["rim"]["reach_px"] + 1e-3),
+     "rim reach_px [0-9.]+ is not"),
+    (lambda r: r["hole"]["rim"].update(halo_px=r["hole"]["rim"]["halo_px"] + 1e-3),
+     "rim halo_px [0-9.]+ is not"),
+    (lambda r: r["hole"]["rim"].update(opening_mm=0.4),
+     "rim opening_mm is not identity.params.hole.rim.opening_mm"),
+    # Codex Medium 2, first reproduction: opening_px doubled, reach_px recomputed.
+    (_rim_px("opening_px", 2.0), "rim opening_px .* is not opening_mm / mm_per_px"),
+    (_rim_px("halo_opening_px", 2.0),
+     "rim halo_opening_px .* is not halo_opening_mm / mm_per_px"),
+    (_rim_id(lambda i: i.update(method="hole-rim/0")),
+     "rim method is not identity.params.hole.rim's"),
+    (_rim_id(lambda i: i.update(mm_per_px=i["mm_per_px"] * 2)),
+     "rim opening_px .* is not opening_mm / mm_per_px"),
+    (_rim_id(lambda i: i.update(supersample=8)),
+     "identity.params.hole.rim's supersample is not identity.params.supersample"),
+    (_rim_id(lambda i: i["opening_mm"].update(value=0.4)),
+     "rim.opening_mm's value is not the larger of its rules"),
+    (_rim_id(lambda i: i["opening_mm"]["rules"].update({"flat.sliver.opening_width": 0.3})),
+     "flat.sliver.opening_width is not identity.params.opening_mm's value"),
+    (_rim_id(lambda i: i["halo_opening_mm"].update(value=0.3)),
+     "flat.sliver.opening_width is not identity.params.opening_mm's value"),
+    (_rim_id(lambda i: i.pop("halo_opening_mm")), "identity.params.hole.rim is not"),
+    (lambda r: _with_id(r, lambda i: i["params"]["hole"].update(rim="hole-rim/1")),
+     "identity.params.hole.rim is not"),
+])
+def test_a_bad_rim_is_refused(holed_folder, change, message):
+    _edit(holed_folder, change)
+    with pytest.raises(SlicerError, match=message):
+        cs.read_colored(holed_folder)
+
+
+def test_the_built_rim_is_recorded(holed_colored):
+    from tdmg.color_trace import EDGE_SLACK
+    record, _, _ = cs.read_colored(holed_colored)
+    rim = record["hole"]["rim"]
+    params = record["identity"]["params"]
+    bound = params["hole"]["rim"]
+    assert rim["method"] == bound["method"] == "hole-rim/1"
+    assert bound["supersample"] == params["supersample"]
+    assert rim["edge_width_px"] is None and rim["widened_px"] == 0   # no traced line
+    assert rim["opening_px"] == rim["opening_mm"] / bound["mm_per_px"]
+    assert rim["reach_px"] == rim["opening_px"] * params["supersample"] + EDGE_SLACK
+    assert rim["opening_mm"] == bound["opening_mm"]["value"] == 0.55
+    assert type(rim["cleaned_px"]) is int and rim["cleaned_px"] >= 0
+
+
+@pytest.fixture(scope="module")
+def traced_holed(tmp_path_factory):
+    """A trace plan (tests/test_colors.py's soft cartoon) built with a 2 mm hole."""
+    from test_colored_flat import A1, NO_FLAGS, RULES
+    from test_colors import TRACE_CONFIG, soft_cartoon
+
+    from tdmg.colors import make_colors
+    from tdmg.selection import SelectionSpec
+    root = tmp_path_factory.mktemp("traced-holed")
+    sel = write_sel(root / "sel", soft_cartoon(pupil=False),
+                    SelectionSpec(keep_at=((30, 70),)))
+    cfg = root / "c.yaml"
+    cfg.write_bytes(TRACE_CONFIG)
+    make_colors(sel, root / "colors", width_mm=11.0, flags=dict(NO_FLAGS),
+                config_path=cfg, rules=RULES, printer=A1)
+    rec = make_colored_flat(sel, root / "colors", root / "out", thickness_mm=3.0,
+                            hole_mm=2.0)
+    assert rec["hole"]["rim"]["edge_width_px"] is not None
+    return root / "out"
+
+
+def test_a_traced_rim_is_accepted(traced_holed):
+    record, _, _ = cs.read_colored(traced_holed)
+    bound = record["identity"]["params"]["hole"]["rim"]
+    assert record["hole"]["rim"]["edge_width_px"] == (record["trace"]["edge_width_mm"]
+                                                      / bound["mm_per_px"])
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    # Codex Medium 2, second reproduction: edge_width_px 0.001, reach recomputed.
+    (_rim_px("edge_width_px", 0.001 / 14.0),
+     "rim edge_width_px .* is not the trace block's edge_width_mm / mm_per_px"),
+    (lambda r: r["trace"].update(edge_width_mm=0.5),
+     "the trace block's edge_width_mm is not identity.params.hole.rim's"),
+])
+def test_a_traced_rim_that_contradicts_its_trace_is_refused(traced_holed, tmp_path, change,
+                                                            message):
+    folder = tmp_path / "f"
+    shutil.copytree(traced_holed, folder)
+    _edit(folder, change)
+    with pytest.raises(SlicerError, match=message):
+        cs.read_colored(folder)
+
+
 
 # Codex review 2026-12-01 (round 2), research/reviews/2026-12-01-traced-outline-and-hole/,
 # finding 1: each hole check's status must be the one its measurement, threshold and the

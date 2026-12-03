@@ -118,6 +118,20 @@ approved 2026-11-12, "approved"):
   with which the hat's thinner lines were lost (plan Task 8). Asked whether the growth
   should be set from the thinnest 5% of the traced line, with 4 extracted colors for the
   job, the owner answered "1) yes. Proceed to 2-7" (2026-12-02).
+- **The line is widened at the model's outer edge** (rule
+  `color.outline.trace_edge_width`, 0.55 mm; `traced-outline/3`; design addendum
+  2026-12-02). The growth is clipped to S, so along the outer edge the line grew inward
+  only and was 0.40-0.45 mm wide at W = 0.5 mm; the job sliced NOT CERTIFIED on both
+  faces, 99.9% of the edge samples over the allowance on that line, where OrcaSlicer
+  (classic walls, `detect_thin_wall = 0`) printed no bead. Measured by local width, the
+  skin layers had no sample over the allowance from 0.55 mm; the face-down first layer
+  only from 0.70 mm, so face up is the target face. A wider outline everywhere would
+  fix the edge only from 0.8 mm (face up) with a much heavier look. Offered the edge fix,
+  a wider outline or printing as is, the owner chose "Fix outer edge + hole
+  (Recommended)" (2026-12-02). The widening runs before the fine-map cleanup, so
+  `regions.png` still shows what is built, and it grows the line only along the normals
+  of the edge it touches (`tdmg.color_trace.edge_band`): lines inside the model keep the
+  approved look.
 
 ## Review findings that still constrain the code
 
@@ -140,8 +154,9 @@ approved 2026-11-12, "approved"):
 - PrusaSlicer's 3MF volume differs from the palette sum by −1.23 to +0.25 mm³, not
   explained.
 - The color rules rest on two images; only 4-color plans are measured.
-- The two trace rules rest on one image; no traced line has been printed, and trace on
-  photos is untested.
+- The three trace rules rest on one image; no traced line has been printed, and trace on
+  photos is untested. `color.outline.trace_edge_width` does not cover face down (its
+  first layer needed about 0.70 mm).
 
 ## Records
 

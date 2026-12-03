@@ -127,3 +127,28 @@ colors, so the family either misses parts of the line (gaps) or takes blend edge
   `thin_lines`).
 - On the job: the evidence README's measurements (missing and bleed) as a regression,
   and the owner's review of `regions.png`.
+
+## Addendum 2026-12-02: the outline along the model's outer edge
+
+**Found:** `roadie-holiday-ornament` (trace, 0.5 mm, 3 mm, 5 mm hole) sliced NOT
+CERTIFIED on both faces by `F3.edge_coverage` only. 99.9% of the edge samples over the
+allowance are on the traced line along the model's outer edge, where OrcaSlicer 2.5.0
+(pinned profile, `classic` walls, `detect_thin_wall = 0`) prints no bead at all. The
+growth is clipped to the outline S, so at the outer edge the line grows inward only and
+is 0.40-0.45 mm wide where W is 0.5 mm. Measured share of edge samples over the
+allowance by local line width: skin layers 90% at 0.40-0.45 mm, 61% at 0.45-0.50, 3.5%
+at 0.50-0.55, 0% at 0.55 and above; the face-down first layer 0% only from 0.70 mm.
+Wider outlines everywhere fix the edge only from 0.8 mm (face up) or 1.0 mm (both
+faces), with a much heavier look. Evidence:
+`research/verification/2026-12-01-traced-outline/README.md`, addendum "The outer edge".
+
+**The owner's choice (2026-12-02):** offered a fix of the outer edge and the hole, a
+wider outline everywhere, or printing as is, the owner chose "Fix outer edge + hole
+(Recommended)".
+
+**Design:** wherever the traced line meets the model's outer edge, it is widened inward
+to at least a new rule's width, `color.outline.trace_edge_width` (0.55 mm, from the
+measurement above; face up is the target face, face down's first layer needs about
+0.70 mm and is not covered). Lines inside the model keep the approved look. It is done
+in the trace step, before the fine-map cleanup, so `regions.png` still shows what is
+built; the owner reviews it again.

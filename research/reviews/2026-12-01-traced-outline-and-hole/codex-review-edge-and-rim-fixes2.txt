@@ -1,0 +1,46 @@
+Found **one Medium defect and one Low documentation defect; no High defects**.
+
+1. **Medium — The local fill still creates sub-opening necks and isolated pieces.**  
+   [src/tdmg/hole_rim.py:226](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/hole_rim.py:226)
+
+   Excluding a removed piece’s thin remainder does not prevent its own surviving pixels from restoring a narrow connection. The halo cannot repair this inside the rim.
+
+   **Reproduction:**
+
+   - Fine map: `np.zeros((400,400), np.uint8)`; set `fine[:,80:104] = 1`.
+   - Supersample: 4; region: `shapely.box(0,0,10,10)`.
+   - Transform: `{scale_mm_per_px: 0.1, x0_px: 0, y1_px: 100}`.
+   - Hole: `hole_polygon((5,5), 2.5)`; holed region: region minus hole.
+   - Call `clean_rim` with `opening_px=5.5`, `halo_opening_px=4`, without trace.
+
+   At row 200, excluding hole pixels, the stripe narrows from **20 fine pixels (0.50 mm) to 5 (0.125 mm)**. Before cleanup, opening the holed stripe at 16 fine pixels (0.4 mm) leaves one component; afterward it splits into two, although the returned stripe remains connected. Counts: `cleaned_px=646`, `halo_cleaned_px=0`. Precleaning the input first gives the same failure. Whole-map execution matches.
+
+   **Three-color reproduction:** with the same geometry and parameters, replace the input with vertical stripes:
+   ```python
+   fine = np.tile((np.arange(400) // 20 % 3).astype(np.uint8), (400, 1))
+   ```
+   Cleanup creates **20 isolated components** that disappear entirely under a 0.4 mm opening; none existed before. For example, the new color-0 component containing `(row=90, col=175)` has 177 pixels, all originally color 2: 167 inside the rim and 10 in the halo. Whole-map execution again matches.
+
+   **Suggested change:** validate the final filled partition for newly narrowed connections and wholly sub-opening components. Resolve affected connections/components as units within the bound, or explicitly reject an unresolved cleanup. Another unrestricted opening/fill loop would repeat the already demonstrated convergence problem.
+
+2. **Low — Several documents still describe the previous method.**  
+   [docs/guide/pipeline-and-gate.md:738](C:/Users/arikt/documents/github/three-d-model-generation-/docs/guide/pipeline-and-gate.md:738)
+
+   The guide says cleanup removes “any fine-scale sliver” inside the rim and “never reaches beyond the rim.” The implementation restricts removal to seeded components and also writes the halo.
+
+   “Nearest kept color” also remains in [docs/design/flat.md:73](C:/Users/arikt/documents/github/three-d-model-generation-/docs/design/flat.md:73), [geometry-flat.md:66](C:/Users/arikt/documents/github/three-d-model-generation-/docs/print-types/attributes/geometry-flat.md:66), and the [hanging-hole addendum:97](C:/Users/arikt/documents/github/three-d-model-generation-/docs/plans/2026-12-01-hanging-hole-design.md:97). Other-color candidates now need only stay; they need not survive opening.
+
+   **Suggested change:** describe the actual candidate rule, seeded removal, and halo bound consistently. Remove the unconditional no-sub-opening-remnant claim at guide line 730 until enforced.
+
+Read-only verification performed:
+
+- `.venv/Scripts/python.exe -B -m pytest --noconftest -p no:cacheprovider --capture=sys -q tests/test_color_trace.py tests/test_hole_rim.py tests/test_rules.py`: **213 passed**.
+- In-memory builds: traced/untraced records accepted; **26 tamper cases rejected**.
+- **60 adversarial maps:** whole-map equality, halo bounds, fixed labels, and recorded per-pass counts passed.
+- In-memory byte comparison against `1a7d949`: **213 files, zero differences**.
+- Synthetic **8512 × 8064** three-color map: cleanup completed in **6.8 seconds**.
+- Inspected files and diffs using `Get-Content`, `rg`, and Git; `git diff --check 1a7d949` passed.
+
+No files were modified. No real slicer or owner-job rebuild was run.
+
+**Most important remaining change:** prevent the final fill from returning newly created sub-opening necks and islands.

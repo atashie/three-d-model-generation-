@@ -48,3 +48,35 @@ not against the meshes (colored.json does not record the gridded silhouette; a s
 of the STL bodies would be needed). Round 3 found no High or Medium defects, so no fourth
 round was run. After the round 3 fix: `ruff` clean; full suite 4293 passed, 16 skipped;
 `-m slicer -k hole` 1 passed; `compare_drop_keep_bytes.py c7c72b2` 213 files, 0 differ.
+
+## The outer edge and the hole's rim, 2026-12-02 to 2026-12-03
+
+`tdmg slice` on the owner's job gave NOT CERTIFIED on both faces by `F3.edge_coverage`
+(the traced line along the outer edge grew inward only, 0.40-0.45 mm, and OrcaSlicer
+printed no bead; a thin red crescent at the hole's rim did not print). The owner chose
+"Fix outer edge + hole (Recommended)" (designs' addenda 2026-12-02). The fix: rule
+`color.outline.trace_edge_width` (0.55 mm, tool_limit, measured), `color_trace.edge_band`
+(`traced-outline/3`) and `tdmg.hole_rim.clean_rim` (`hole-rim/1`). Reviewed by a Claude
+spec-and-quality reviewer and three Codex rounds:
+
+| Round | Prompt | Response (verbatim) |
+|---|---|---|
+| 4 | `prompt-edge-and-rim.md` | `codex-review-edge-and-rim.txt` |
+| 5 | `prompt-edge-and-rim-fixes.md` | `codex-review-edge-and-rim-fixes.txt` |
+| 6 | `prompt-edge-and-rim-fixes2.md` | `codex-review-edge-and-rim-fixes2.txt` |
+
+| # | Severity | Finding | Handling |
+|---|---|---|---|
+| C.1 | Important (Claude) | The rim opening at 0.55 mm cut pieces 0.4-0.55 mm wide at the rim's boundary, leaving remnants thinner than the 0.4 mm opening (a 0.30 mm band beside a hole on a keep plan) | Fixed: a halo pass beyond the rim at `flat.sliver.opening_width`; then superseded by the local method and the postcondition (6.1) |
+| C.2 | Important (Claude) | `kind: empirical` is for physical printing rules (docs/PLAN.md); 0.55 mm is OrcaSlicer 2.5.0's behaviour with the pinned profile | Fixed: `kind: tool_limit`, validation measured, bound to the slicer and profile in the notes |
+| C.3 | Important (Claude) | The traced-rim test could not fail on the wiring | Fixed: asserts `widened_px > 0` and the plan's line index and edge width reach `clean_rim`; `top.png` equals the no-hole build away from the hole |
+| 4.1 | Medium | The nearest-kept search was bounded by the window: a rim pixel could take a farther color, or cleanup silently did nothing | Fixed: the window grows until every removed pixel's nearest kept pixel is provably inside; tests compare with the whole map on Codex's cases |
+| 4.2 | Medium | The rim's pixel widths were not bound to their mm values | Fixed: `identity.params.hole.rim` records the plan's scale and supersample; `_check_rim` binds every pixel width and formula |
+| 5.1 | Medium | One opening plus nearest-kept filling can reconnect regions through a sub-opening neck (0.50 mm line to 0.20 mm) | Repeating the pass did not settle (crept 35 passes, or oscillated); replaced by a local method: only thin pieces touching the hole are cut, a removed pixel takes another color that stays or a kept pixel of its own color, one halo pass |
+| 6.1 | Medium | The local fill can still create necks and isolated sub-opening pieces on adversarial stripe maps | Fixed by a postcondition, not by more cases: `hole_rim.check_thin` compares each color's pieces before and after near the hole under a `flat.sliver.opening_width` opening, and the build stops ("the cleanup around the hanging hole would leave a color piece too thin to print, at (x, y) mm; try another hole diameter") for a new removed or split piece; `hole.rim.checked` recorded and required. Codex's maps are refused; the owner's job passes. It also caught a widening that jumped a groove (fixed). Cost on the job: `clean_rim` about 243 s (was 4.6 s) |
+| 6.2 | Low | Docs described the earlier method | Fixed in the guide, design/flat, geometry-flat, color-multi, the skill, the evidence addendum and the hanging-hole design addendum |
+
+On a scratch copy of the owner's job after the last fix: face up PRINTABLE
+(`F3.edge_coverage` worst gap 0.172 mm), face down NOT CERTIFIED on the first layer only
+(it would need about 0.70 mm). `ruff` clean; full suite 4,365 passed, 16 skipped;
+`-m slicer` 10 passed; `compare_drop_keep_bytes.py c7c72b2` 213 files, 0 differ.

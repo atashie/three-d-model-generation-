@@ -522,11 +522,23 @@ the band has gaps or bleeds. Under `trace`:
   stay smooth.
 - Only the line is painted over the fine map. The other borders stay as smoothing made
   them.
+- The growth stops at the model's outline S, so where the line runs along the model's
+  outer edge it can only grow inward and ends narrower than W (0.40 to 0.45 mm at W =
+  0.5 mm on `roadie-holiday-ornament`, where OrcaSlicer printed no bead there). So,
+  wherever the line touches S's edge, it is widened inward to at least
+  `color.outline.trace_edge_width` (0.55 mm), measured from the edge: every fine pixel
+  inside S whose nearest outside pixel is one the line touches, within that width (plus
+  3√2/2 fine px, so every pixel square within the width is covered), takes the line
+  color. It does not spread along the edge into a neighbouring color, and lines inside
+  the model keep the approved look. 0.55 mm comes from a software measurement on one
+  image (`research/verification/2026-12-01-traced-outline/README.md`, addendum "The
+  outer edge"); it is for face up: the face-down first layer needed about 0.70 mm there.
 - Then every color is opened at `flat.sliver.opening_width` on the fine map. Pixels the
   opening removes take the color of the nearest kept pixel. A color strip narrower than
   the opening between two lines (a pointed feather tip) becomes line.
 - All widths use the plan's scale (`mm_per_px`), so the preview and the model trace the
-  same line.
+  same line. The widening at the edge comes before the opening, so `regions.png` shows
+  it.
 
 The line color is a palette color and counts toward `colors`. If a final color already
 has the core's color (for example a pupil that the drop kept), the line uses that entry.
@@ -559,8 +571,9 @@ image, the extracted colors with their indices and flags, and the final regions.
 - Under `trace`, the preview shows the traced fine map, the same map that `tdmg flat
   --colors` builds. The line's palette row says `traced line`, or `traced line (not in
   labels.png)` for an added entry. A legend row gives the line's color, w (in px and mm)
-  and its percentile, e, W and the opening (`traced line #RRGGBB: width ... (outlines:
-  trace); untested in print`), and the command prints it too. `labels.png` is the drop
+  and its percentile, e, W, the edge width and the opening (`traced line #RRGGBB: width
+  ... and 0.55 mm along the model's edge, ... (outlines: trace); untested in print`), and
+  the command prints it too. `labels.png` is the drop
   plan's map, without the line.
 
 **The record under `widen` or `gap`:** the schema is `tdmg.colors/5` (a `remove` plan
@@ -576,12 +589,15 @@ block also has `mode: "gap"` (absent means widen) and `cut_after` in place of
 plan, so a gap record never passes as a widen one, or the reverse.
 
 **The record under `trace`:** the schema is `tdmg.colors/6`, and `methods.trace` is
-`traced-outline/2`. The identity adds three rules: `color.outline.trace_blur_px`,
-`color.outline.trace_width_percentile` and `flat.smooth.sigma_px` (which sets the
-outline S that the line is clipped to). The `trace` block holds the values the trace
-runs with: `line_index`, `line_hex`, `core` (its extraction index), `appended`,
-`traced_width_px` (w), `width_percentile`, `traced_width_mm`, `width_mm` (W), `grow_mm`
-and `grow_px` (e), `blur_px`, `opening_px`, the three rules' values, and notes.
+`traced-outline/3` (`/2` had no edge widening; such a plan is refused and must be made
+again). The identity adds four rules: `color.outline.trace_blur_px`,
+`color.outline.trace_width_percentile`, `flat.smooth.sigma_px` (which sets the outline S
+that the line is clipped to) and `color.outline.trace_edge_width`. The `trace` block
+holds the values the trace runs with: `line_index`, `line_hex`, `core` (its extraction
+index), `appended`, `traced_width_px` (w), `width_percentile`, `traced_width_mm`,
+`width_mm` (W), `grow_mm` and `grow_px` (e), `blur_px`, `opening_px`, `edge_width_mm`
+and `edge_width_px` (the edge width in mm and in source px), the four rules' values, and
+notes.
 `verify_colors` rebuilds the block and computes w again; it must be the same exactly.
 
 **Exit codes:** 0 means the plan is ready. 1 means the files are written but more colors
@@ -604,7 +620,9 @@ line rules from one), except `color.lines.gap_width`. That one rests on a single
 `roadie-thanksgiving` with `thin_lines: widen` at 0.41 mm, face up, whose lines came out
 as grooves. No plan with `thin_lines: gap` has been printed. The two trace rules were
 set on one image (`roadie-holiday-ornament`), and no traced line has been printed: how a
-0.5 mm black line between colors prints on the A1 is untested. The prints from color
+0.5 mm black line between colors prints on the A1 is untested.
+`color.outline.trace_edge_width` is a software measurement on the same image with the
+pinned OrcaSlicer profile, not a print. The prints from color
 plans are listed on the [C2 attribute page](../print-types/attributes/color-multi.md).
 
 ## Colored bodies (`tdmg flat --colors`, 2026-11-12)
@@ -664,8 +682,9 @@ it. It checks the plan with `verify_colors` first. It refuses, and writes nothin
   line that `regions.png` shows. The line is an inlay in its palette color, like any
   other color. A trace plan gets **no glue version**: a traced outline is unrealistic to
   glue on, as a kept one is. `colored.json` gets a `trace` block: `method`,
-  `line_index`, `line_hex`, `traced_width_mm` and `grow_mm` (the plan's), and the
-  trace's counts in fine pixels (`drawn_px`, `grown_px`, `cleaned_px`).
+  `line_index`, `line_hex`, `traced_width_mm`, `grow_mm` and `edge_width_mm` (the
+  plan's), and the trace's counts in fine pixels (`drawn_px`, `grown_px`, `edge_px`
+  (made line by the widening at the outer edge) and `cleaned_px`).
 
 **The hanging hole** (`--hole-mm D`; in a job, `colored_flat.hole_mm`; design
 `docs/plans/2026-12-01-hanging-hole-design.md`, built 2026-12-02). A round hole through
@@ -692,26 +711,80 @@ before.
 - **Cut:** the hole is cut from S after the colors are placed and before the bodies are
   built. So every body of both routes (the base and each inlay, and the glue pieces) has
   it, and no outline ring is drawn around it ("Plain hole", the owner's choice).
+- **The rim** (`tdmg.hole_rim`, `hole-rim/1`; design addendum 2026-12-02, "the colors at
+  the hole's edge"). Cut after the colors, the hole can leave a strip of a color too thin
+  to print between its edge and the next color (on `roadie-holiday-ornament`, a thin red
+  crescent between the hole and the traced black line). So the fine map is cleaned again
+  around the hole, with the hole counted as outside the model, in four steps:
+  1. **Widening** (under `outlines: trace` only): a traced line that meets the hole's
+     edge is widened to the plan's edge width, as at the outer edge, but only where the
+     widening stays joined to the line (never past a groove).
+  2. **The rim pass:** every color is opened at the larger of `flat.sliver.opening_width`
+     and `color.outline.trace_edge_width` (0.55 mm, the width measured to print at an
+     edge; the controller's decision of 2026-12-02, after a 0.48 mm red piece at the rim
+     went unprinted). Within the rim's reach, the parts that the opening removes are
+     removed only from pieces that touch the hole. A thin piece that does not touch the
+     hole is not cut, so a 0.5 mm line or band beside the hole keeps its width (the
+     reviews found a 0.20 mm neck and a 0.30 mm band when it was cut).
+  3. **The fill:** each removed pixel takes the color of its nearest candidate: a pixel
+     of another color that stays, or a pixel of its own color that the opening keeps
+     (the lowest color on a tie). This is the nearest on the whole map, whatever window
+     the code works in.
+  4. **The halo pass:** the same removal and fill run once at `flat.sliver.opening_width`
+     on the ring beyond the rim, on the pieces there that touch a changed pixel. It never
+     writes the rim. Repeating it until nothing changed did not settle: the passes crept
+     along the hole or flipped pixels back and forth.
+
+  The rim's reach is max(opening, edge width) plus 3√2/2 fine px, which holds every pixel
+  the hole can change. The halo's reach is the rim's plus the 0.4 mm opening plus 3√2/2
+  fine px, and no pixel beyond it changes. Grooves (`thin_lines: gap`) are never changed.
+  A plan without trace gets every step but the widening: a thin strip of any color at the
+  rim does not print either.
+
+  **The postcondition** (`tdmg.hole_rim.check_thin`). The fill can still make a neck or
+  an island on some maps; Codex built two: a 0.5 mm stripe through the hole, and stripes
+  of three colors. So, after the passes, the pieces near the hole (within the halo's
+  reach plus the opening's) are compared, before and after, color by color, under an
+  opening at `flat.sliver.opening_width`. The build stops, with nothing written, if the
+  output has either of these, unless the input already had it:
+  - a piece that the opening removes whole;
+  - a piece that the opening splits into more parts than its input pieces had.
+
+  The message is "the cleanup around the hanging hole would leave a color piece too thin
+  to print, at (x, y) mm; try another hole diameter". It is not a promise that nothing
+  thinner than 0.4 mm is left. A piece that was already too thin and is only reshaped
+  passes, and so do the corners that any opening rounds. `hole.rim.checked` records that
+  the check ran.
 - **Record:** `colored.json` gets a `hole` block (only with a hole): `method`
   (`balance-vertical/1`), `diameter_mm`, `segments`, `apothem_mm`, `circumradius_mm`,
   `centre_mm` and `centre_px`, `balance_point_mm` and `balance_point_px`, `needed_mm`
   (the centre's distance to the edge that was required), `clearance_mm` (measured: the
   plastic between the hole's edge and the model's edge), the two rules' values, `line`
-  and `notes`. `identity.params.hole` holds the diameter, the segments and the two rule
-  values, with `fdm.hole.min_diameter`'s depth conditions (`hole_depth_min_mm`,
+  and `notes`, and `rim`: its `method`, `opening_mm`, `opening_px`, `halo_opening_px`
+  and `edge_width_px` (source px at the plan's scale; `edge_width_px` null without a
+  traced line), `reach_px` and `halo_px` (fine px), the counts `widened_px`,
+  `cleaned_px` and `halo_cleaned_px`, and `checked` (true: the postcondition passed). `identity.params.hole` holds the diameter, the
+  segments, `rim` (its method, the plan's `mm_per_px` and `supersample`, which bind the
+  pixel widths, and the two openings with their rules' values) and the two rule values,
+  with `fdm.hole.min_diameter`'s depth conditions (`hole_depth_min_mm`,
   `hole_depth_max_mm`) beside its value, so the hole is part of `colorflat_id` and the
   record is judged by the bounds it was built with.
 - **Preview and status:** `top.png` shows the hole as background (the grey checker) and
   adds a legend row: "hanging hole: D mm through, centre (x, y) mm, C mm of plastic to
   the edge (fdm.wall.min_thickness 0.9 mm)". `regions.png` shows no hole: the hole is cut
-  after the colors, so `top.png` is the first image with it. `tdmg job status` adds to
+  after the colors, so `top.png` is the first image with it, and it equals `regions.png`
+  except at the hole and its rim. `tdmg job status` adds to
   the print line: "The model has a D mm hanging hole (C mm of plastic to the edge)."
   The library card's Size section adds "A hanging hole, D mm (colored.json)."
 - **On `roadie-holiday-ornament`** (60 mm, traced, `extract: 4`, 3 mm thick, 5 mm hole):
   the centre is in the hat, at source px (1107.1, 427.2), with 0.910 mm of plastic to
   the edge (the centre is 3.41 mm from the edge); the largest hole that fits there is
   8.40 mm. Both hole checks PASS. `make_colored_flat` took about 4.5 minutes, with a peak
-  of about 3 GB.
+  of about 3 GB. With the edge widening and the rim (2026-12-02, a scratch copy): the
+  rim widened 1,118 and cleaned 14,427 fine pixels and its halo 191, in 4.6 s; sliced,
+  face up is PRINTABLE (`F3.edge_coverage` worst gap 0.172 mm) and face down NOT
+  CERTIFIED on its first layer (1.396 mm, 37.4%). With the rim opened at 0.4 mm instead, face up had failed on
+  21 edge samples on red pieces about 0.48 mm wide at the rim.
 
 **Outputs:** `ams-base.stl` and `ams-color-<i>-<rrggbb>.stl` (one per inlay color),
 `model.3mf` (the same AMS bodies as one multicolor 3MF: one object with one closed shell
@@ -804,7 +877,15 @@ as an R1 part. It prints nothing.
   values, the record's transform or its own placement (centre on the balance vertical
   and above it, apothem, circumradius, `needed_mm` and `clearance_mm` by their
   formulas); hole checks whose rule, threshold or status do not follow from their
-  measurement, the thickness and the recorded depth conditions;
+  measurement, the thickness and the recorded depth conditions; a `rim` that is missing
+  or malformed, whose method is not `identity.params.hole.rim`'s, whose `opening_mm` is
+  not that rim's opening (itself the larger of its two rules, the opening rule's being
+  `identity.params.opening_mm`'s), whose `opening_px`, `halo_opening_px` or
+  `edge_width_px` is not its mm value over the plan's `mm_per_px` (the edge width's mm
+  value is the `trace` block's, which must be the identity's rule value), whose
+  `halo_px` is not `reach_px` plus `halo_opening_px` × the supersample + 3√2/2, with `edge_width_px` set
+  without a `trace` block (or null with one), `widened_px` above 0 without a line, or a
+  `reach_px` that is not max(`opening_px`, `edge_width_px`) × the supersample + 3√2/2;
 - any listed file (STL, `model.3mf`, `palette.json`, PNG) missing or changed since
   `tdmg flat --colors`;
 - AMS STLs that, read back as the gate reads them, do not match `model.3mf`;

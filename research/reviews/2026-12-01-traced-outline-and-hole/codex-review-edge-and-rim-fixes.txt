@@ -1,0 +1,38 @@
+Found **one Medium defect; no High defects**.
+
+**Medium — The halo cleanup can retain and further narrow a sub-opening neck.**  
+[src/tdmg/hole_rim.py:197](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/hole_rim.py:197), called by the final halo pass at [line 253](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/hole_rim.py:253).
+
+Opening each color does not guarantee a minimum width after nearest-kept reassignment: that reassignment can reconnect the surviving regions through a thin bridge.
+
+**Reproduction, including trace widening:**
+
+- Use a 400 × 400 fine map, supersample 4, 0.1 mm/source pixel, square region `(0,0,10,10)`, transform `{scale_mm_per_px: 0.1, x0_px: 0, y1_px: 100}`, and `hole_polygon((5,6.5), 2.5)`.
+- Start with label 0. Set label 1 at `fine[40:300,67:87]` and where `67 <= X < 127` and `abs(Y-120) < 0.6*(X-67)+10`.
+- Preclean the unholed map using `open_mask` for both labels at 16 fine pixels, followed by `nearest_kept`.
+- Call `clean_rim` with `opening_px=5.5`, `halo_opening_px=4`, `line_index=1`, `edge_px=5.5`.
+
+At row 175, the line measures:
+
+| Stage | Fine pixels | Width |
+|---|---:|---:|
+| Precleaned input | 20 | 0.50 mm |
+| After rim pass | 14 | 0.35 mm |
+| After halo pass | 8 | **0.20 mm** |
+
+The final line remains connected, but opening it at 0.40 mm splits it into two components; the precleaned input survives that opening as one component. This is a neck, not a rounded endpoint. It demonstrates the same failure mode as the reported fold-line pinch, without relying on visual estimation.
+
+**Suggested change:** check the final reassigned partition for newly introduced sub-opening necks and resolve them locally within the recorded halo. Add this already-cleaned line-to-wedge case as a regression; one opening followed by nearest-color filling is insufficient.
+
+Read-only verification performed:
+
+- `.venv/Scripts/python.exe -B -m pytest --noconftest -p no:cacheprovider --capture=sys -q tests/test_color_trace.py tests/test_hole_rim.py tests/test_rules.py`: **210 passed**.
+- Complete in-memory builds: valid traced/untraced records accepted; **26 existing rim tamper cases rejected**.
+- **100 additional cases** covering window growth, map edges, all-removed colors and fixed labels matched whole-map results and respected the halo bound.
+- In-memory byte-comparison workload against `1a7d949`: **213 files, zero differences**.
+- Synthetic **8512 × 8064** all-removed stripe stress test: terminated in **709 seconds**, unchanged output, at least **3.75 GiB peak working set** observed.
+- Inspected diffs, specifications, evidence and tests; `git diff --check 1a7d949` passed.
+
+No files were modified. No real slicer or full owner-job rebuild was run.
+
+**Most important remaining change:** prevent the halo cleanup from returning newly pinched, sub-opening connections.

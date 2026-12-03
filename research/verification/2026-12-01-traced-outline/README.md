@@ -258,3 +258,215 @@ grow by too little, and the cleanup can still remove them.
 thinnest 5% of the traced line, with 4 extracted colors for the job, the owner answered
 "1) yes. Proceed to 2-7". The rule `color.outline.trace_width_percentile` (5) records the
 choice.
+
+## Addendum, the outer edge (2026-12-02)
+
+**The finding.** The job `roadie-holiday-ornament` (`outlines: trace`, `extract` 4,
+`outline_color: [1]`, `outline_width_mm` W = 0.5, 60 mm, 3.0 mm thick, a 5 mm hanging
+hole, `traced-outline/2`) sliced NOT CERTIFIED on both faces with the pinned OrcaSlicer
+2.5.0, and only the required silhouette `F3.edge_coverage` failed. Face up its worst gap
+was 0.587 mm and 16.8% of the edge samples were over the allowance; face down 1.586 mm
+and 78.0%. On the face-up skin layer z 2.6 mm, 7,586 of the 7,595 edge samples over the
+allowance are on the traced line (tool T1). That is 99.9%. The investigation's analysis
+puts 7,584 of the 7,595 on the model's outer boundary, where OrcaSlicer prints no T1 bead
+at all.
+
+**The cause.** In `tdmg.color_trace.trace_line` the growth is clipped to the model's
+outline S (`grown = grow_line(drawn, grow*s) & inside`). At the outer edge the line can
+only grow inward, so it ends narrower than W there. The traced line along the model's
+outer edge is 0.40-0.45 mm wide where W is 0.5 mm.
+
+**The profile.** The pinned A1 process profile (`0.20mm Standard @BBL A1`, flattened in
+`artifacts/tools/orcaslicer-2.5.0/profiles-flat/process.json`) has `wall_generator =
+classic`, `detect_thin_wall = 0`, `wall_loops = 2`, `outer_wall_line_width = 0.42`,
+`inner_wall_line_width = 0.45`, `top_surface_line_width = 0.42`,
+`initial_layer_line_width = 0.5` and `layer_height = 0.2`. With classic walls and thin
+walls off, a band too narrow for a wall loop gets no bead.
+
+**How it was measured.** `edge_widths.py` (here) takes every silhouette edge sample of
+`F3.edge_coverage` on the first multicolor layer face up and the first two face down. For
+each sample it finds the body that owns the edge (T1 when the sample is within 0.01 mm of
+T1's section) and that body's local band width: 2 x the largest inscribed disc that
+touches the sample, on a 0.01 mm raster. It then gives the share of samples over the
+allowance in each width bin. The builds come from `run_width.py` (here), which copies the
+job's selection into a scratch folder and runs `make_colors`, `make_colored_flat` and
+`make_color_slice` with the job's settings and the given W. No job data is in this
+folder. Software measurements on one image; nothing was printed.
+
+**Measured share of T1 edge samples over the allowance, by local line width** (the job's
+build, W = 0.5; n = samples in the bin):
+
+| Local T1 width (mm) | Face up, z 2.6 (allowance 0.2) | Face down, z 0.4 (allowance 0.2) | Face down, first layer z 0.2 (allowance 0.275) |
+|---|---|---|---|
+| 0.40-0.45 | 89.7% (n 6,575) | 89.3% (6,423) | 97.4% (6,422) |
+| 0.45-0.50 | 60.6% (1,774) | 64.4% (1,949) | 87.1% (1,935) |
+| 0.50-0.55 | 3.5% (14,231) | 3.3% (13,818) | 96.0% (14,149) |
+| 0.55-0.60 | 0.0% (14,598) | 0.0% (14,963) | 90.6% (14,722) |
+| 0.60-0.65 | 0.0% (1,180) | 0.0% (1,211) | 14.3% (1,161) |
+| 0.65-0.70 | 0.0% (662) | 0.0% (754) | 2.1% (721) |
+| 0.70 and above | 0.0% (5,609) | 0.0% (5,543) | 0.0% (5,544) |
+
+Skin layers: 90% of the T1 edge samples are over the allowance at 0.40-0.45 mm, 61% at
+0.45-0.50 mm, 3.5% at 0.50-0.55 mm and 0% at 0.55 mm and above.
+
+The face-down first layer is over the allowance in most bins up to 0.60 mm, and reaches
+0% only from 0.70 mm.
+
+In the build at W = 0.6 the 0.55-0.60 bin was not quite clean on the skin layers: 0.5% of
+13,372 samples face up (z 2.6) and 0.4% of 13,202 face down (z 0.4) were over the
+allowance, and 0.0% from 0.60 mm. At W = 0.8 the face-down first layer had 1.4% of 12,803
+samples over at 0.65-0.70 mm and 0% from 0.70 mm.
+
+**Wider outlines everywhere** (the same build at each W; `F3.edge_coverage` of the
+silhouette, worst gap in mm and share of samples over the allowance; T1 is that tool's
+own `F3.edge_coverage`, a warning):
+
+| W (mm) | grow_mm | Face up | Face down | Look (regions.png crops of the hat, tail and beak) |
+|---|---|---|---|---|
+| 0.5 (the job) | 0.054 | NOT CERTIFIED: 0.587, 16.8%; T1 FAIL | NOT CERTIFIED: 1.586, 78.0%; T1 FAIL | the approved look |
+| 0.6 | 0.104 | NOT CERTIFIED: 0.583, 8.9%; T1 FAIL | NOT CERTIFIED: 1.224, 64.9%; T1 FAIL | slightly heavier lines |
+| 0.7 | 0.154 | NOT CERTIFIED: 0.488, 0.85%; T1 FAIL | NOT CERTIFIED: 1.065, 36.8%; T1 FAIL | heavier; the thin red streaks in the crest fill with line |
+| 0.8 | 0.204 | NOT CERTIFIED: 0.438, 0.11%; T1 PASS | NOT CERTIFIED: 0.880, 14.2%; T1 FAIL | heavier again |
+| 1.0 | 0.304 | NOT CERTIFIED: 0.386, 0.16%; T1 PASS | NOT CERTIFIED: 0.629, 0.24%; T1 FAIL | much heavier; the eye's white crescent shrinks |
+
+Wider outlines everywhere fix the outer edge only from 0.8 mm face up and 1.0 mm face
+down, with a much heavier look.
+
+**The hole.** The hole is cut after the colors (`tdmg.colored_flat`, step 2b), 0.91 mm
+from the outer edge of the hat. That leaves a thin red crescent between the hole and the
+traced black line along the hat's edge; OrcaSlicer prints no bead in it. At W = 0.8
+(face up) and W = 1.0 (both faces) the only samples left over the allowance are at the
+hole's edge (face up 0.8: worst 0.438 mm at (30.51, 50.40) mm, 2.5 mm from the hole's
+centre (32.79, 49.36) mm). `F3.hole_wall` passes in every build: the plastic is there
+below the skin.
+
+**The owner's choice (2026-12-02).** Offered a fix of the outer edge and the hole, a
+wider outline everywhere, or printing as is, the owner chose:
+"Fix outer edge + hole (Recommended)". Face up is the target face.
+
+**Reproduce:**
+
+    uv run python research/verification/2026-12-01-traced-outline/run_width.py 0.5 OUTROOT
+    uv run python research/verification/2026-12-01-traced-outline/edge_widths.py \
+        OUTROOT/w0.5/colored_flat OUTROOT/w0.5/slice OUT.json
+
+`run_width.py` builds at the code it runs with; the numbers above are from
+`traced-outline/2` (commit 1a7d949). The W = 0.5 rows are the job's own slice
+(`jobs/roadie-holiday-ornament/slice/`); the other widths are `run_width.py` builds. Each
+build took about 6 minutes and each slice about 2 minutes on the PC.
+
+**The fix, built and sliced (2026-12-02).** `traced-outline/3` (the line widened at the
+outer edge to `color.outline.trace_edge_width`, 0.55 mm) and `hole-rim/1` (the colors at
+the hole's rim opened again at `flat.sliver.opening_width`, the hole counted as outside,
+and the line widened at the rim), built from a copy of the job's selection with the
+job's settings (`outline_width_mm` left at its default, 0.5 mm) and sliced on both faces
+with the pinned OrcaSlicer 2.5.0 and PrusaSlicer 2.9.7. Not written to `jobs/`.
+- Trace block: `edge_width_mm` 0.55; `drawn_px` 2,629,797, `grown_px` 328,612, `edge_px`
+  96,494, `cleaned_px` 40,329 (the job: 36,268).
+- Hole block: clearance 0.910 mm, both hole checks PASS; rim `opening_px` 10.187,
+  `edge_width_px` 14.007, `reach_px` 58.15 (fine px), `widened_px` 1,118, `cleaned_px`
+  1,361.
+- Face up: NOT CERTIFIED, by `F3.edge_coverage` only: worst gap 0.387 mm, 0.044% of the
+  samples over the allowance, at (30.86, 50.94) mm, 2.50 mm from the hole's centre. On
+  the skin layer z 2.6, 21 of 45,135 samples are over, all on the red base color (T0) at
+  the hole's rim: 9 on a red piece 0.48 mm wide, which the 0.4 mm opening keeps, and 12
+  on a narrower red part (local width 0.06-0.39 mm). The traced line (T1) has 0 of
+  44,807 samples over (36,389 of them at 0.55-0.60 mm). T1's own `F3.edge_coverage` (a
+  warning) still FAILs: 1.713 mm, 4.6%.
+- Face down: NOT CERTIFIED, by `F3.edge_coverage` only: worst gap 1.396 mm, 37.8%. On
+  the first layer 17,042 of the 17,083 samples over are T1, all in the 0.55-0.60 mm bin
+  (46.7% of its samples), as measured above for face down; on z 0.4, 20 samples over,
+  all T0 at the hole's rim.
+- The look (a scratch comparison of the two `top.png` files): 25,878 of 2,276,123 model
+  pixels changed. Away from the hole, 94.8% of them lie within 0.6 mm of the outer edge;
+  the rest are 50 small pieces up to 0.96 mm deep, where the widening left a color strip
+  narrower than the opening and the cleanup gave it to the line.
+
+So the outer edge is fixed face up, and the one failure left face up is red at the
+hole's rim in pieces wider than the 0.4 mm opening but narrower than a bead.
+
+**The rim's red (2026-12-02).** The face-up samples over the allowance in that build
+were all red (T0) at the hole's rim, none on the line. This sentence is the one a rule
+cites:
+
+At the hole's rim face up (z 2.6 mm), 21 red edge samples were over the allowance: 9 on a red piece 0.48 mm wide and 12 on narrower red (0.06-0.39 mm).
+
+The 0.4 mm opening keeps a piece 0.48 mm wide, and OrcaSlicer printed no bead in it. So a
+piece of any color at an edge narrower than about 0.55 mm can go unprinted, not only the
+line. On the controller's decision (2026-12-02) the rim's opening became the larger of
+`flat.sliver.opening_width` and `color.outline.trace_edge_width`.
+
+**The fix with the rim opened at 0.55 mm (2026-12-02).** The same rebuild and slice
+(scratch copy, the job's settings) with the rim's opening at 0.55 mm:
+- Hole block: clearance 0.910 mm, both hole checks PASS on both faces; rim `opening_mm`
+  0.55, `opening_px` 14.007, `reach_px` 58.15, `widened_px` 1,118, `cleaned_px` 13,534.
+  The trace block is unchanged (`edge_px` 96,494, `cleaned_px` 40,329).
+- Face up: PRINTABLE. `F3.edge_coverage` PASS, worst gap 0.153 mm, no sample over the
+  allowance. T1's own `F3.edge_coverage` (a warning) FAILs: 1.714 mm, 4.5%.
+- Face down: NOT CERTIFIED, by `F3.edge_coverage` only: worst gap 1.396 mm, 37.4% of the
+  samples over the allowance, on the first layer only (the line at the outer edge needs
+  about 0.70 mm there).
+- In `top.png` the red piece left of the hole became line, joining the black fold line
+  into a wider black wedge at the hole's left; the red crescent right of the hole,
+  wider than 0.55 mm, stays.
+
+The traced line in the fix build, as one sentence a rule cites (the build with the rim
+at 0.4 mm, face up):
+
+In the fix build face up (z 2.6 mm), the traced line (T1) had 0 of 44,807 edge samples over the allowance, 36,389 of them at 0.55-0.60 mm.
+
+**After the review of the edge and rim fix (2026-12-03).** The rim's nearest kept colors
+became the whole map's, and a halo beside the rim is cleaned once at
+`flat.sliver.opening_width` (`research/reviews/2026-12-01-traced-outline-and-hole/
+codex-review-edge-and-rim.txt`, Medium 1; Claude's review, Important 1). The same
+rebuild and slice:
+- Rim: `cleaned_px` 13,534 (unchanged), `halo_cleaned_px` 970, `halo_px` 101.0 fine px,
+  `widened_px` 1,118.
+- Face up: PRINTABLE; `F3.edge_coverage` PASS, worst gap 0.144 mm, no sample over.
+- Face down: NOT CERTIFIED by `F3.edge_coverage` on the first layer only: 1.396 mm,
+  37.4%.
+- By eye, `top.png`: the red speck left of the hole is gone; the halo's cleanup narrowed
+  the black fold line to a neck of about 0.2 mm where it joins the black wedge left of
+  the hole (inside the model, so no required check measures it).
+
+**After Codex's review of the fixes (2026-12-03).** Codex
+(`research/reviews/2026-12-01-traced-outline-and-hole/codex-review-edge-and-rim-fixes.txt`)
+showed that one opening and a nearest-color fill could thin a precleaned 0.50 mm line
+beside the rim to 0.35 mm (rim pass) and 0.20 mm (halo pass). Repeating the halo pass
+until nothing changed did not settle on that case. Over the whole halo it crept along an
+acute contact with the hole for 35 passes, ending with the base in a thin taper at the
+rim. On the ring beyond the rim only, four pixels flipped back and forth for ever. So
+the method changed instead:
+- the rim pass removes only the thin pieces that touch the hole;
+- a removed pixel takes the nearest pixel of another color that stays, or a kept pixel
+  of its own color;
+- the halo runs once, on the ring beyond the rim, on the pieces that touch a changed
+  pixel.
+
+On Codex's case the line stays 20 fine px or wider at row 175, and opened at 0.4 mm it
+stays one piece. The same rebuild and slice:
+- Rim: `cleaned_px` 14,427, `halo_cleaned_px` 191, `widened_px` 1,118. `clean_rim`
+  took 4.6 s on the job's map; its window was 926 x 927 fine px.
+- Face up: PRINTABLE; `F3.edge_coverage` PASS, worst gap 0.172 mm, no sample over.
+- Face down: NOT CERTIFIED by `F3.edge_coverage` on the first layer only: 1.396 mm,
+  37.4%.
+- By eye, `top.png`: the fold line left of the hole joins the black wedge with no neck,
+  and no red is left between them.
+
+**The postcondition (2026-12-03).** Codex
+(`research/reviews/2026-12-01-traced-outline-and-hole/codex-review-edge-and-rim-fixes2.txt`)
+showed two maps on which the fill still makes a neck (a 0.5 mm stripe through the hole,
+narrowed to 0.125 mm) or islands (three-color stripes, 20 pieces that a 0.4 mm opening
+removes whole). On the controller's decision, `clean_rim` now checks its result instead
+of trying to repair every map (`tdmg.hole_rim.check_thin`). Near the hole, each color's
+pieces before and after are compared under an opening at `flat.sliver.opening_width`.
+A new piece that the opening removes whole, or splits into more parts than it had,
+refuses the hole: "try another hole diameter". Both of Codex's maps are refused. The
+check also found an island of line that the rim's widening had made past a groove, and
+the widening now stops at the line's own connected part.
+
+On the job (the same scratch rebuild and slice), the check passed, and face up is
+PRINTABLE. Every output file is byte-identical to the previous build. In `colored.json`
+the only difference is the new `hole.rim.checked`. But `clean_rim` now takes 243 s
+instead of 4.6 s: the check compares whole pieces, and the traced line is one piece
+across the whole model, so its window grows to the whole map.

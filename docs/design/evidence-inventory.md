@@ -35,9 +35,9 @@ Records: 61. Counted as cited: 57 (55 by path, 0 by name only, 2 by an ambiguous
 | `docs/plans/2026-11-19-widen-lines.md` | cited |  | status | 4 |  | 5 |  | 15 |  |  |  |  | 1 | 7 |  |
 | `docs/plans/2026-11-22-gap-lines-design.md` | cited |  | doc, status | 3 | 1 | 1 |  |  |  |  |  | 2 | 1 | 7 |  |
 | `docs/plans/2026-11-23-gap-lines.md` | cited |  | status | 2 |  | 11 |  | 17 |  |  |  |  | 1 | 5 |  |
-| `docs/plans/2026-12-01-hanging-hole-design.md` | cited |  | doc, status | 2 |  |  |  | 2 |  |  |  | 4 | 1 | 3 |  |
-| `docs/plans/2026-12-01-traced-outline-and-hole.md` | cited |  | doc, status | 4 |  | 11 |  | 22 |  |  |  | 4 | 2 | 8 |  |
-| `docs/plans/2026-12-01-traced-outline-design.md` | cited |  | doc, status | 3 |  | 1 |  | 3 |  |  |  | 4 | 1 | 8 |  |
+| `docs/plans/2026-12-01-hanging-hole-design.md` | cited |  | doc, status | 2 |  | 3 |  | 3 |  |  |  | 4 | 1 | 4 |  |
+| `docs/plans/2026-12-01-traced-outline-and-hole.md` | cited |  | doc, status | 4 |  | 11 |  | 22 |  |  |  | 4 | 1 | 8 |  |
+| `docs/plans/2026-12-01-traced-outline-design.md` | cited |  | doc, status | 3 |  | 3 |  | 3 |  |  |  | 4 | 1 | 9 |  |
 | `research/experiments/2026-11-g3-local-vs-hosted` | cited |  | doc, status | 2 |  |  |  | 2 |  |  |  | 6 | 1 | 4 |  |
 | `research/reviews/2026-11-09-codex` | cited |  | doc | 2 |  |  | 2 |  |  |  |  | 2 |  | 2 |  |
 | `research/reviews/2026-11-10-thin-walls` | cited |  | doc | 2 |  | 1 |  |  |  |  |  | 1 |  | 2 |  |
@@ -50,7 +50,7 @@ Records: 61. Counted as cited: 57 (55 by path, 0 by name only, 2 by an ambiguous
 | `research/reviews/2026-11-16-face-down` | cited |  | doc | 1 |  | 8 |  | 10 |  |  |  | 1 |  | 1 |  |
 | `research/reviews/2026-11-16-restructure` | cited |  | status | 2 |  | 7 |  | 5 |  |  |  |  | 2 | 2 |  |
 | `research/reviews/2026-11-19-widen-lines` | cited |  | status | 3 |  | 11 |  | 10 |  |  |  |  | 1 | 3 |  |
-| `research/reviews/2026-12-01-traced-outline-and-hole` | cited |  | status | 2 |  | 14 |  | 11 |  |  |  |  | 2 | 3 |  |
+| `research/reviews/2026-12-01-traced-outline-and-hole` | cited |  | status | 2 |  | 15 |  | 11 |  |  |  |  | 1 | 6 |  |
 | `research/verification/2026-11-08-stack-smoke` | cited |  | doc, status | 2 | 1 | 1 |  |  |  |  | 1 | 4 | 1 | 23 |  |
 | `research/verification/2026-11-09-slicer-3mf-import` | cited |  | doc | 2 | 8 |  |  |  |  |  |  | 1 |  | 4 |  |
 | `research/verification/2026-11-10-orcaslicer-windows` | cited |  | doc | 5 | 2 | 1 | 3 | 2 | 1 |  |  | 5 |  | 53 |  |
@@ -69,7 +69,7 @@ Records: 61. Counted as cited: 57 (55 by path, 0 by name only, 2 by an ambiguous
 | `research/verification/2026-11-17-owner-fixture-pixels` | cited |  | status |  |  | 3 |  |  |  |  |  |  | 1 |  |  |
 | `research/verification/2026-11-19-widen-lines` | cited |  | doc, status | 4 | 7 |  |  | 1 |  |  |  | 2 | 1 | 5 |  |
 | `research/verification/2026-11-22-thin-line-print` | cited |  | doc, status | 5 | 2 | 1 |  | 1 |  |  |  | 5 | 1 | 13 |  |
-| `research/verification/2026-12-01-traced-outline` | cited |  | doc, status | 3 | 7 | 4 |  | 2 |  |  |  | 6 | 1 | 11 |  |
+| `research/verification/2026-12-01-traced-outline` | cited |  | doc, status | 4 | 14 | 5 |  | 3 |  |  |  | 7 | 2 | 15 |  |
 | `research_notes/Image to printable 3D model landscape` | cited | kept in place (design section 6) | doc | 1 | 28 |  |  |  |  |  |  | 4 |  | 2 |  |
 | `research/reviews/2026-11-09-pc` | possibly cited (ambiguous name) |  |  | 1 |  |  | 1 |  |  |  |  |  |  | 1 |  |
 | `research/reviews/2026-11-16-restructure-design` | possibly cited (ambiguous name) | active work, stays where it is |  | 1 |  | 4 |  | 5 |  |  |  |  |  | 1 |  |
@@ -82,12 +82,12 @@ Records: 61. Counted as cited: 57 (55 by path, 0 by name only, 2 by an ambiguous
 
 ### `docs/plans/2026-11-10-flat-geometry.md`
 
-- `docs/design/flat.md` (doc): lines 91
+- `docs/design/flat.md` (doc): lines 113
 - `src/tdmg/flat.py` (code): lines 1
 
 ### `docs/plans/2026-11-10-outline-smoothing.md`
 
-- `docs/design/flat.md` (doc): lines 92
+- `docs/design/flat.md` (doc): lines 114
 - `src/tdmg/smoothing.py` (code): lines 4
 - `tests/test_make_flat.py` (test): lines 450
 - `tests/test_smoothing.py` (test): lines 1
@@ -132,9 +132,9 @@ Linked from kept records: `docs/plans/2026-11-10-flat-geometry.md`, `docs/plans/
 - `docs/plans/2026-11-12-color-3mf.md` (record): lines 5
 - `docs/plans/2026-11-12-color-geometry.md` (record): lines 5
 - `docs/plans/2026-11-13-color-slicing.md` (record): lines 5
-- `docs/print-types/attributes/color-multi.md` (doc): lines 9, 494
+- `docs/print-types/attributes/color-multi.md` (doc): lines 9, 517
 - `research/reviews/2026-11-11-color-palette/prompt.md` (record): lines 3
-- `rules/color.yaml` (rule): lines 16, 337
+- `rules/color.yaml` (rule): lines 16, 382
 
 Linked from kept records: `docs/plans/2026-11-11-color-palette.md`, `docs/plans/2026-11-12-color-3mf.md`, `docs/plans/2026-11-12-color-geometry.md`, `docs/plans/2026-11-13-color-slicing.md`, `research/reviews/2026-11-11-color-palette`.
 
@@ -142,7 +142,7 @@ Linked from kept records: `docs/plans/2026-11-11-color-palette.md`, `docs/plans/
 
 - `docs/design/color.md` (doc): lines 27
 - `docs/plans/2026-11-12-color-geometry.md` (record): lines 40
-- `docs/print-types/attributes/color-multi.md` (doc): lines 495
+- `docs/print-types/attributes/color-multi.md` (doc): lines 518
 - `research/reviews/2026-11-11-color-palette/README.md` (record): lines 3
 - `research/reviews/2026-11-11-color-palette/prompt.md` (record): lines 3
 - `research/verification/2026-11-11-color-palette/README.md` (record): lines 3
@@ -179,14 +179,14 @@ Linked from kept records: `research/verification/2026-11-11-prusaslicer-windows`
 ### `docs/plans/2026-11-12-color-3mf.md`
 
 - `docs/design/color.md` (doc): lines 76
-- `docs/print-types/attributes/color-multi.md` (doc): lines 497
+- `docs/print-types/attributes/color-multi.md` (doc): lines 520
 - `research/reviews/2026-11-12-color-3mf/README.md` (record): lines 3
 - `research/reviews/2026-11-12-color-3mf/prompt.md` (record): lines 3
 - `research/verification/2026-11-12-color-3mf/README.md` (record): lines 3
 - `research/verification/2026-11-12-color-3mf/measure_import.py` (record): lines 1
 - `research/verification/2026-11-12-color-3mf/measure_reimport.py` (record): lines 1
 - `src/tdmg/color_checks.py` (code): lines 14, 437
-- `src/tdmg/colored_flat.py` (code): lines 75, 189
+- `src/tdmg/colored_flat.py` (code): lines 91, 206
 - `src/tdmg/threemf.py` (code): lines 1
 - `tests/test_colored_flat.py` (test): lines 730
 - `tests/test_threemf.py` (test): lines 4
@@ -197,7 +197,7 @@ Linked from kept records: `research/reviews/2026-11-12-color-3mf`, `research/ver
 
 - `docs/design/color.md` (doc): lines 57
 - `docs/plans/2026-11-11-color-design.md` (record): lines 61
-- `docs/print-types/attributes/color-multi.md` (doc): lines 130, 496
+- `docs/print-types/attributes/color-multi.md` (doc): lines 138, 519
 - `research/reviews/2026-11-12-color-geometry/README.md` (record): lines 3
 - `research/reviews/2026-11-12-color-geometry/prompt.md` (record): lines 3
 - `research/verification/2026-11-12-color-geometry/README.md` (record): lines 3
@@ -206,7 +206,7 @@ Linked from kept records: `research/reviews/2026-11-12-color-3mf`, `research/ver
 - `research/verification/2026-11-12-color-geometry/measure_regions.py` (record): lines 1
 - `research/verification/2026-11-12-color-geometry/measure_vectorize.py` (record): lines 1
 - `research/verification/2026-11-12-color-geometry/summarize_colored.py` (record): lines 1
-- `rules/color.yaml` (rule): lines 326, 342, 388
+- `rules/color.yaml` (rule): lines 371, 387, 433
 - `src/tdmg/color_checks.py` (code): lines 1
 - `src/tdmg/color_geometry.py` (code): lines 3
 - `src/tdmg/color_glue.py` (code): lines 3
@@ -220,9 +220,9 @@ Linked from kept records: `docs/plans/2026-11-11-color-design.md`, `research/rev
 ### `docs/plans/2026-11-13-color-slicing.md`
 
 - `docs/design/slicing.md` (doc): lines 54, 105
-- `docs/guide/pipeline-and-gate.md` (doc): lines 780
+- `docs/guide/pipeline-and-gate.md` (doc): lines 853
 - `docs/plans/2026-11-11-color-design.md` (record): lines 70
-- `docs/print-types/attributes/color-multi.md` (doc): lines 212, 498
+- `docs/print-types/attributes/color-multi.md` (doc): lines 229, 521
 - `research/reviews/2026-11-13-color-slicing/README.md` (record): lines 3
 - `research/reviews/2026-11-13-color-slicing/prompt.md` (record): lines 3
 - `research/verification/2026-11-13-a1-profile-include/README.md` (record): lines 3
@@ -231,7 +231,7 @@ Linked from kept records: `docs/plans/2026-11-11-color-design.md`, `research/rev
 - `research/verification/2026-11-13-color-slicing/raw/crosscheck-task5.json` (record): lines 241, 242, 243, 486, 487, 488, 731, 732, 733, 976, 977, 978, 1221, 1222, 1223, 1466, 1467, 1468, 1711, 1712, 1713, 1956, 1957, 1958
 - `src/tdmg/color_checks.py` (code): lines 17, 658, 737
 - `src/tdmg/color_gcode.py` (code): lines 1, 183, 185, 188
-- `src/tdmg/color_slicing.py` (code): lines 1, 201
+- `src/tdmg/color_slicing.py` (code): lines 1, 203
 - `src/tdmg/orca_input.py` (code): lines 1
 - `src/tdmg/slicing.py` (code): lines 218
 - `tests/test_color_gcode.py` (test): lines 4
@@ -244,9 +244,9 @@ Linked from kept records: `docs/plans/2026-11-11-color-design.md`, `research/rev
 ### `docs/plans/2026-11-14-test-strip.md`
 
 - `docs/design/calibration.md` (doc): lines 10
-- `docs/guide/pipeline-and-gate.md` (doc): lines 1058
+- `docs/guide/pipeline-and-gate.md` (doc): lines 1139
 - `docs/plans/2026-11-16-restructure.md` (record): lines 43
-- `docs/print-types/attributes/color-multi.md` (doc): lines 28, 291
+- `docs/print-types/attributes/color-multi.md` (doc): lines 28, 308
 - `research/reviews/2026-11-14-test-strips/README.md` (record): lines 3
 - `research/reviews/2026-11-14-test-strips/prompt.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure-design/README.md` (record): lines 26
@@ -260,13 +260,13 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`, `research/revi
 ### `docs/plans/2026-11-16-face-down-default.md`
 
 - `docs/design/slicing.md` (doc): lines 106
-- `docs/guide/pipeline-and-gate.md` (doc): lines 314, 821
-- `docs/print-types/attributes/color-multi.md` (doc): lines 221
+- `docs/guide/pipeline-and-gate.md` (doc): lines 314, 902
+- `docs/print-types/attributes/color-multi.md` (doc): lines 238
 - `research/reviews/2026-11-16-face-down/README.md` (record): lines 3
 - `research/reviews/2026-11-16-face-down/prompt.md` (record): lines 3
 - `research/verification/2026-11-15-first-ams-print/README.md` (record): lines 66
 - `src/tdmg/cli.py` (code): lines 463
-- `src/tdmg/color_slicing.py` (code): lines 204, 277
+- `src/tdmg/color_slicing.py` (code): lines 206, 279
 - `src/tdmg/printed.py` (code): lines 20, 63, 1087
 - `src/tdmg/slicing.py` (code): lines 170
 - `tests/test_color_slice.py` (test): lines 726
@@ -300,7 +300,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`, `research/revi
 Active work, stays where it is.
 
 - `docs/PLAN.md` (doc): lines 163
-- `docs/STATUS.md` (status): lines 129, 177, 379
+- `docs/STATUS.md` (status): lines 129, 177, 415
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 4, 52
 - `research/reviews/2026-11-16-restructure/README.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure/prompt.md` (record): lines 1
@@ -313,12 +313,12 @@ Linked from kept records: `docs/plans/2026-11-16-restructure-design.md`, `resear
 
 ### `docs/plans/2026-11-19-widen-lines-design.md`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 597
+- `.claude/skills/make-print/SKILL.md` (doc): lines 610
 - `docs/STATUS.md` (status): lines 239
 - `docs/guide/pipeline-and-gate.md` (doc): lines 465
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 12, 64, 338
 - `docs/plans/2026-11-23-gap-lines.md` (record): lines 13
-- `docs/print-types/attributes/color-multi.md` (doc): lines 517
+- `docs/print-types/attributes/color-multi.md` (doc): lines 540
 - `research/reviews/2026-11-19-widen-lines/README.md` (record): lines 4
 - `research/reviews/2026-11-19-widen-lines/codex-review-fixes.txt` (record): lines 58
 - `research/reviews/2026-11-19-widen-lines/prompt-fixes.md` (record): lines 1
@@ -328,7 +328,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure-design.md`, `resear
 - `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/verification/2026-11-19-widen-lines/README.md` (record): lines 4
 - `research/verification/2026-11-22-thin-line-print/README.md` (record): lines 4
-- `rules/color.yaml` (rule): lines 190
+- `rules/color.yaml` (rule): lines 235
 - `src/tdmg/color_config.py` (code): lines 410
 - `src/tdmg/color_lines.py` (code): lines 3
 
@@ -348,8 +348,8 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines.md`, `docs/plans/20
 - `src/tdmg/color_lines.py` (code): lines 2
 - `src/tdmg/color_plan.py` (code): lines 113
 - `src/tdmg/colored_flat.py` (code): lines 19
-- `src/tdmg/colors.py` (code): lines 25, 146, 203, 393, 1001
-- `src/tdmg/colors_verify.py` (code): lines 109
+- `src/tdmg/colors.py` (code): lines 25, 147, 204, 399, 1008
+- `src/tdmg/colors_verify.py` (code): lines 115
 - `src/tdmg/jobs.py` (code): lines 400
 - `tests/selection_fixtures.py` (test): lines 74
 - `tests/test_color_config.py` (test): lines 608
@@ -365,12 +365,12 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 - `docs/guide/pipeline-and-gate.md` (doc): lines 466
 - `docs/plans/2026-11-19-widen-lines-design.md` (record): lines 8
 - `docs/plans/2026-11-23-gap-lines.md` (record): lines 12, 68
-- `docs/print-types/attributes/color-multi.md` (doc): lines 518
+- `docs/print-types/attributes/color-multi.md` (doc): lines 541
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage.md` (record): lines 9
 - `research/reviews/2026-11-23-gap-lines/README.md` (record): lines 6
 - `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/reviews/2026-11-23-gap-lines/prompt-gap-lines.md` (record): lines 3
-- `rules/color.yaml` (rule): lines 215
+- `rules/color.yaml` (rule): lines 260
 - `tests/test_rules.py` (test): lines 127
 
 Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/plans/2026-11-23-gap-lines.md`, `research/reviews/2026-11-19-widen-lines`.
@@ -387,10 +387,10 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 - `src/tdmg/color_gcode.py` (code): lines 108, 230
 - `src/tdmg/color_geometry.py` (code): lines 30
 - `src/tdmg/color_lines.py` (code): lines 74, 105
-- `src/tdmg/color_slicing.py` (code): lines 905
-- `src/tdmg/colored_flat.py` (code): lines 31, 268
-- `src/tdmg/colors.py` (code): lines 33, 149, 231, 1002, 1067, 1171
-- `src/tdmg/colors_verify.py` (code): lines 112
+- `src/tdmg/color_slicing.py` (code): lines 1019
+- `src/tdmg/colored_flat.py` (code): lines 31, 285
+- `src/tdmg/colors.py` (code): lines 33, 150, 232, 1009, 1074, 1178
+- `src/tdmg/colors_verify.py` (code): lines 118
 - `src/tdmg/jobs.py` (code): lines 401
 - `tests/test_cli.py` (test): lines 440
 - `tests/test_color_checks.py` (test): lines 1089
@@ -407,28 +407,33 @@ Linked from kept records: `docs/plans/2026-11-22-gap-lines-design.md`, `research
 
 ### `docs/plans/2026-12-01-hanging-hole-design.md`
 
-- `docs/STATUS.md` (status): lines 303
+- `docs/STATUS.md` (status): lines 305
 - `docs/design/flat.md` (doc): lines 42
-- `docs/guide/pipeline-and-gate.md` (doc): lines 671
+- `docs/guide/pipeline-and-gate.md` (doc): lines 690
 - `docs/plans/2026-12-01-traced-outline-and-hole.md` (record): lines 7
-- `docs/print-types/attributes/color-multi.md` (doc): lines 532
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 93
+- `docs/print-types/attributes/color-multi.md` (doc): lines 557
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 107
 - `research/reviews/2026-12-01-traced-outline-and-hole/README.md` (record): lines 7
+- `research/reviews/2026-12-01-traced-outline-and-hole/prompt-edge-and-rim.md` (record): lines 3
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole.md` (record): lines 3
 - `src/tdmg/colored_flat.py` (code): lines 56
 - `src/tdmg/hanging_hole.py` (code): lines 3
+- `src/tdmg/hole_rim.py` (code): lines 4
+- `tests/test_color_slice.py` (test): lines 1598
+- `tests/test_colored_flat.py` (test): lines 1580
+- `tests/test_hole_rim.py` (test): lines 2
 
 Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `research/reviews/2026-12-01-traced-outline-and-hole`.
 
 ### `docs/plans/2026-12-01-traced-outline-and-hole.md`
 
-- `docs/STATUS.md` (status): lines 3, 307
+- `docs/STATUS.md` (status): lines 309
 - `docs/design/color.md` (doc): lines 89
 - `docs/design/flat.md` (doc): lines 43
 - `docs/plans/2026-12-01-hanging-hole-design.md` (record): lines 4
 - `docs/plans/2026-12-01-traced-outline-design.md` (record): lines 4
-- `docs/print-types/attributes/color-multi.md` (doc): lines 533
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 93
+- `docs/print-types/attributes/color-multi.md` (doc): lines 559
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 107
 - `research/reviews/2026-12-01-traced-outline-and-hole/README.md` (record): lines 5
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole-fixes.md` (record): lines 3
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole.md` (record): lines 3
@@ -438,11 +443,11 @@ Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `r
 - `src/tdmg/color_config.py` (code): lines 29, 387
 - `src/tdmg/color_outline.py` (code): lines 12, 56
 - `src/tdmg/color_plan.py` (code): lines 22
-- `src/tdmg/color_slicing.py` (code): lines 748
+- `src/tdmg/color_slicing.py` (code): lines 862
 - `src/tdmg/color_trace.py` (code): lines 2
-- `src/tdmg/colored_flat.py` (code): lines 44, 57, 208, 224, 707, 851
-- `src/tdmg/colors.py` (code): lines 41, 151, 257, 1213
-- `src/tdmg/colors_verify.py` (code): lines 122
+- `src/tdmg/colored_flat.py` (code): lines 44, 57, 225, 241, 724, 900
+- `src/tdmg/colors.py` (code): lines 41, 152, 258, 1220
+- `src/tdmg/colors_verify.py` (code): lines 128
 - `src/tdmg/hanging_hole.py` (code): lines 4
 - `src/tdmg/job_runner.py` (code): lines 680
 - `src/tdmg/jobs.py` (code): lines 402
@@ -453,7 +458,7 @@ Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `r
 - `tests/test_color_plan.py` (test): lines 261
 - `tests/test_color_slice.py` (test): lines 1439
 - `tests/test_color_trace.py` (test): lines 2
-- `tests/test_colored_flat.py` (test): lines 1229, 1343
+- `tests/test_colored_flat.py` (test): lines 1229, 1347
 - `tests/test_colors.py` (test): lines 2727
 - `tests/test_hanging_hole.py` (test): lines 1
 - `tests/test_rules.py` (test): lines 131
@@ -462,21 +467,23 @@ Linked from kept records: `docs/plans/2026-12-01-hanging-hole-design.md`, `docs/
 
 ### `docs/plans/2026-12-01-traced-outline-design.md`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 331
-- `docs/STATUS.md` (status): lines 297
+- `.claude/skills/make-print/SKILL.md` (doc): lines 334
+- `docs/STATUS.md` (status): lines 299
 - `docs/design/color.md` (doc): lines 88
 - `docs/guide/pipeline-and-gate.md` (doc): lines 507
 - `docs/plans/2026-12-01-traced-outline-and-hole.md` (record): lines 6, 240
-- `docs/print-types/attributes/color-multi.md` (doc): lines 525
+- `docs/print-types/attributes/color-multi.md` (doc): lines 548
 - `research/reviews/2026-12-01-traced-outline-and-hole/README.md` (record): lines 6
 - `research/reviews/2026-12-01-traced-outline-and-hole/codex-review-traced-outline-and-hole-fixes.txt` (record): lines 17
 - `research/reviews/2026-12-01-traced-outline-and-hole/codex-review-traced-outline-and-hole-fixes2.txt` (record): lines 13
+- `research/reviews/2026-12-01-traced-outline-and-hole/prompt-edge-and-rim.md` (record): lines 3
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole-fixes2.md` (record): lines 5
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole.md` (record): lines 3
 - `research/verification/2026-12-01-traced-outline/README.md` (record): lines 5
 - `src/tdmg/color_config.py` (code): lines 26, 459
 - `src/tdmg/color_trace.py` (code): lines 3
-- `tests/test_rules.py` (test): lines 141
+- `tests/test_color_trace.py` (test): lines 486
+- `tests/test_rules.py` (test): lines 141, 155
 
 Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `research/reviews/2026-12-01-traced-outline-and-hole`, `research/verification/2026-12-01-traced-outline`.
 
@@ -514,8 +521,8 @@ Linked from kept records: `docs/plans/2026-11-10-thin-wall-policy.md`, `research
 
 ### `research/reviews/2026-11-11-color-palette`
 
-- `docs/design/color.md` (doc): lines 127
-- `docs/design/flat.md` (doc): lines 96
+- `docs/design/color.md` (doc): lines 141
+- `docs/design/flat.md` (doc): lines 118
 - `docs/plans/2026-11-11-color-palette.md` (record): lines 563
 - `research/verification/2026-11-11-prusaslicer-windows/README.md` (record): lines 170, 179
 - `src/tdmg/flat.py` (code): lines 698
@@ -551,19 +558,19 @@ Linked from kept records: `docs/plans/2026-11-11-portability-check.md`, `researc
 
 ### `research/reviews/2026-11-12-color-3mf`
 
-- `docs/design/color.md` (doc): lines 134
+- `docs/design/color.md` (doc): lines 148
 - `src/tdmg/color_checks.py` (code): lines 468, 552, 564
 - `tests/test_threemf.py` (test): lines 306, 331, 364, 375
 
 ### `research/reviews/2026-11-12-color-geometry`
 
-- `docs/design/color.md` (doc): lines 131
-- `docs/design/flat.md` (doc): lines 76
+- `docs/design/color.md` (doc): lines 145
+- `docs/design/flat.md` (doc): lines 98
 - `docs/plans/2026-11-12-color-geometry.md` (record): lines 458
 - `docs/plans/2026-11-16-restructure.md` (record): lines 126
 - `src/tdmg/color_checks.py` (code): lines 346, 891
 - `src/tdmg/color_glue.py` (code): lines 331
-- `src/tdmg/colored_flat.py` (code): lines 174
+- `src/tdmg/colored_flat.py` (code): lines 191
 - `tests/test_color_checks.py` (test): lines 911
 - `tests/test_color_glue.py` (test): lines 188, 460
 
@@ -593,8 +600,8 @@ Linked from kept records: `docs/plans/2026-11-14-test-strip.md`, `research/verif
 
 - `docs/design/slicing.md` (doc): lines 88
 - `docs/plans/2026-11-16-face-down-default.md` (record): lines 145
-- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 209, 417
-- `src/tdmg/color_slicing.py` (code): lines 209, 417
+- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 211, 419
+- `src/tdmg/color_slicing.py` (code): lines 211, 419
 - `src/tdmg/printed.py` (code, ambiguous name): lines 75, 1077
 - `src/tdmg/printed.py` (code): lines 75, 1077
 - `src/tdmg/slicing.py` (code, ambiguous name): lines 172
@@ -608,10 +615,10 @@ Linked from kept records: `docs/plans/2026-11-16-face-down-default.md`.
 
 ### `research/reviews/2026-11-16-restructure`
 
-- `docs/STATUS.md` (status): lines 180, 381
+- `docs/STATUS.md` (status): lines 180, 417
 - `docs/plans/2026-11-16-restructure.md` (record): lines 460
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 361
-- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 209, 417
+- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 211, 419
 - `src/tdmg/printed.py` (code, ambiguous name): lines 75, 1077
 - `src/tdmg/slicing.py` (code, ambiguous name): lines 172
 - `tests/test_color_slice.py` (test, ambiguous name): lines 793
@@ -630,8 +637,8 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`, `docs/plans/20
 - `docs/plans/2026-11-23-gap-lines.md` (record): lines 188
 - `src/tdmg/color_config.py` (code, name): lines 49
 - `src/tdmg/color_lines.py` (code, name): lines 503, 629
-- `src/tdmg/colored_flat.py` (code, name): lines 24, 258
-- `src/tdmg/colors.py` (code, name): lines 209, 225, 1012, 1158
+- `src/tdmg/colored_flat.py` (code, name): lines 24, 275
+- `src/tdmg/colors.py` (code, name): lines 210, 226, 1019, 1165
 - `src/tdmg/printed.py` (code): lines 936
 - `tests/test_color_config.py` (test, name): lines 663
 - `tests/test_color_gcode.py` (test): lines 861
@@ -643,21 +650,23 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 
 ### `research/reviews/2026-12-01-traced-outline-and-hole`
 
-- `docs/STATUS.md` (status): lines 3, 322
+- `docs/STATUS.md` (status): lines 324
 - `docs/plans/2026-12-01-traced-outline-and-hole.md` (record): lines 1429, 1437
+- `research/verification/2026-12-01-traced-outline/README.md` (record): lines 420, 433, 457
 - `research/verification/2026-12-01-traced-outline/measure_trace.py` (record): lines 114
-- `src/tdmg/color_slicing.py` (code, name): lines 18, 561, 583
-- `src/tdmg/color_slicing.py` (code): lines 19, 561
-- `src/tdmg/colored_flat.py` (code, name): lines 673, 688
-- `src/tdmg/colored_flat.py` (code): lines 674, 689
+- `src/tdmg/color_slicing.py` (code, name): lines 18, 595, 617
+- `src/tdmg/color_slicing.py` (code): lines 19, 595
+- `src/tdmg/colored_flat.py` (code, name): lines 690, 705
+- `src/tdmg/colored_flat.py` (code): lines 691, 706
 - `src/tdmg/hanging_hole.py` (code, name): lines 191
 - `src/tdmg/hanging_hole.py` (code): lines 192
-- `tests/test_color_slice.py` (test, name): lines 1517, 1592, 1663
-- `tests/test_color_slice.py` (test): lines 1517, 1592, 1663
-- `tests/test_colored_flat.py` (test, name): lines 1372
-- `tests/test_colored_flat.py` (test): lines 1373
+- `tests/test_color_slice.py` (test, name): lines 1517, 1725, 1796
+- `tests/test_color_slice.py` (test): lines 1517, 1725, 1796
+- `tests/test_colored_flat.py` (test, name): lines 1376
+- `tests/test_colored_flat.py` (test): lines 1377
 - `tests/test_hanging_hole.py` (test, name): lines 299, 306
 - `tests/test_hanging_hole.py` (test): lines 299, 306
+- `tests/test_hole_rim.py` (test): lines 120
 - `tests/test_measure_trace.py` (test, name): lines 1
 - `tests/test_measure_trace.py` (test): lines 2
 
@@ -668,7 +677,7 @@ Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `r
 - `docs/PLAN.md` (doc): lines 7
 - `docs/STATUS.md` (status): lines 135
 - `docs/print-types/attributes/color-single.md` (doc): lines 40
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 90
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 104
 - `docs/reference/dependencies.md` (doc): lines 73
 - `pyproject.toml` (config-citing): lines 9
 - `reports/Image to printable 3D model landscape.md` (record): lines 111, 174, 284, 307
@@ -723,7 +732,7 @@ Linked from kept records: `docs/plans/2026-11-10-slicer-check.md`, `research/rev
 ### `research/verification/2026-11-10-outline-smoothing`
 
 - `docs/design/calibration.md` (doc): lines 73
-- `docs/design/flat.md` (doc): lines 95
+- `docs/design/flat.md` (doc): lines 117
 - `docs/plans/2026-11-10-outline-smoothing.md` (record): lines 11
 - `docs/print-types/recipes/r1-flat-single.md` (doc): lines 76
 - `docs/reference/dependencies.md` (doc): lines 35
@@ -747,7 +756,7 @@ Linked from kept records: `docs/plans/2026-11-10-flat-geometry.md`, `docs/plans/
 
 - `docs/design/slicing.md` (doc): lines 108
 - `docs/plans/2026-11-10-thin-wall-policy.md` (record): lines 15, 117
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 91, 114
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 105, 128
 - `docs/print-types/recipes/r1-flat-single.md` (doc): lines 74
 - `research/reviews/2026-11-10-thin-walls/README.md` (record): lines 49
 - `research/verification/2026-11-11-prusaslicer-windows/controls_portability.py` (record): lines 5
@@ -759,15 +768,15 @@ Linked from kept records: `docs/plans/2026-11-10-thin-wall-policy.md`, `research
 
 ### `research/verification/2026-11-11-color-palette`
 
-- `docs/design/color.md` (doc): lines 28, 148
+- `docs/design/color.md` (doc): lines 28, 163
 - `docs/plans/2026-11-11-color-palette.md` (record): lines 56, 288
 - `docs/plans/2026-11-16-restructure.md` (record): lines 45
-- `docs/print-types/attributes/color-multi.md` (doc): lines 492
+- `docs/print-types/attributes/color-multi.md` (doc): lines 515
 - `research/reviews/2026-11-11-color-palette/prompt.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure-design/README.md` (record): lines 23
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 18
 - `research/verification/2026-11-17-owner-fixture-pixels/README.md` (record): lines 14, 69
-- `rules/color.yaml` (rule): lines 25, 37, 57, 62, 77, 82, 96, 111, 116, 121, 314, 319
+- `rules/color.yaml` (rule): lines 25, 37, 57, 62, 77, 82, 96, 111, 116, 121, 359, 364
 - `src/tdmg/color.py` (code): lines 7
 - `tests/conftest.py` (test): lines 4, 53
 - `tests/test_rules.py` (test): lines 84
@@ -795,10 +804,10 @@ Linked from kept records: `docs/plans/2026-11-11-portability-check.md`, `researc
 
 ### `research/verification/2026-11-12-color-3mf`
 
-- `docs/design/color.md` (doc): lines 150
+- `docs/design/color.md` (doc): lines 165
 - `docs/plans/2026-11-12-color-3mf.md` (record): lines 79, 115
 - `docs/plans/2026-11-13-color-slicing.md` (record): lines 61
-- `docs/print-types/attributes/color-multi.md` (doc): lines 504
+- `docs/print-types/attributes/color-multi.md` (doc): lines 527
 - `research/reviews/2026-11-12-color-3mf/README.md` (record): lines 50
 - `research/reviews/2026-11-12-color-3mf/prompt.md` (record): lines 3
 - `research/reviews/2026-11-12-color-3mf/review.txt` (record): lines 14
@@ -811,10 +820,10 @@ Linked from kept records: `docs/plans/2026-11-12-color-3mf.md`, `docs/plans/2026
 
 ### `research/verification/2026-11-12-color-geometry`
 
-- `docs/design/color.md` (doc): lines 69, 149
-- `docs/guide/pipeline-and-gate.md` (doc): lines 771
+- `docs/design/color.md` (doc): lines 69, 164
+- `docs/guide/pipeline-and-gate.md` (doc): lines 844
 - `docs/plans/2026-11-12-color-geometry.md` (record): lines 101, 173, 379
-- `docs/print-types/attributes/color-multi.md` (doc): lines 193, 501
+- `docs/print-types/attributes/color-multi.md` (doc): lines 210, 524
 - `research/reviews/2026-11-12-color-3mf/README.md` (record): lines 58
 - `research/reviews/2026-11-12-color-geometry/prompt.md` (record): lines 3
 - `src/tdmg/color_glue.py` (code): lines 75
@@ -826,7 +835,7 @@ Linked from kept records: `docs/plans/2026-11-12-color-geometry.md`, `research/r
 - `docs/design/slicing.md` (doc): lines 110
 - `docs/guide/pipeline-and-gate.md` (doc): lines 381, 393
 - `docs/plans/2026-11-13-color-slicing.md` (record): lines 212
-- `docs/print-types/attributes/color-multi.md` (doc): lines 507
+- `docs/print-types/attributes/color-multi.md` (doc): lines 530
 - `profiles/slicers/orcaslicer-2.5.0.yaml` (profile): lines 7, 87
 - `research/reviews/2026-11-13-color-slicing/prompt.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 19
@@ -842,16 +851,16 @@ Linked from kept records: `docs/plans/2026-11-13-color-slicing.md`, `research/re
 ### `research/verification/2026-11-13-color-slicing`
 
 - `docs/design/slicing.md` (doc): lines 111
-- `docs/guide/pipeline-and-gate.md` (doc): lines 1033
+- `docs/guide/pipeline-and-gate.md` (doc): lines 1114
 - `docs/plans/2026-11-13-color-slicing.md` (record): lines 147, 223, 270
 - `docs/plans/2026-11-14-test-strip.md` (record): lines 362
-- `docs/print-types/attributes/color-multi.md` (doc): lines 269, 510
+- `docs/print-types/attributes/color-multi.md` (doc): lines 286, 533
 - `prints/roadie-drop/card.md` (doc): lines 50
 - `research/reviews/2026-11-13-color-slicing/prompt.md` (record): lines 3
 - `research/verification/2026-11-14-test-strips/README.md` (record): lines 127
 - `src/tdmg/color_checks.py` (code): lines 768
 - `src/tdmg/color_gcode.py` (code): lines 18, 85, 198, 1102
-- `src/tdmg/color_slicing.py` (code): lines 362
+- `src/tdmg/color_slicing.py` (code): lines 364
 - `src/tdmg/printed.py` (code): lines 148, 170
 - `tests/test_color_gcode.py` (test): lines 6
 - `tests/test_color_slice.py` (test): lines 960, 1038
@@ -862,13 +871,13 @@ Linked from kept records: `docs/plans/2026-11-13-color-slicing.md`, `docs/plans/
 ### `research/verification/2026-11-14-test-strips`
 
 - `docs/design/calibration.md` (doc): lines 70
-- `docs/guide/pipeline-and-gate.md` (doc): lines 1125
+- `docs/guide/pipeline-and-gate.md` (doc): lines 1206
 - `docs/plans/2026-11-14-test-strip.md` (record): lines 147, 413, 488, 496, 501, 548
-- `docs/print-types/attributes/color-multi.md` (doc): lines 325, 514
+- `docs/print-types/attributes/color-multi.md` (doc): lines 342, 537
 - `research/reviews/2026-11-14-test-strips/README.md` (record): lines 137
 - `research/reviews/2026-11-14-test-strips/prompt.md` (record): lines 3
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 40, 207, 214
-- `rules/color.yaml` (rule): lines 347, 352
+- `rules/color.yaml` (rule): lines 392, 397
 - `src/tdmg/calibration_strip.py` (code): lines 650
 
 Linked from kept records: `docs/plans/2026-11-14-test-strip.md`, `research/reviews/2026-11-14-test-strips`, `research/reviews/2026-11-16-restructure-design`.
@@ -878,13 +887,13 @@ Linked from kept records: `docs/plans/2026-11-14-test-strip.md`, `research/revie
 - `README.md` (doc): lines 7
 - `docs/design/calibration.md` (doc): lines 72
 - `docs/design/slicing.md` (doc): lines 112
-- `docs/guide/pipeline-and-gate.md` (doc): lines 824, 1024, 1046
+- `docs/guide/pipeline-and-gate.md` (doc): lines 905, 1105, 1127
 - `docs/plans/2026-11-16-face-down-default.md` (record): lines 13, 135, 149
 - `docs/plans/2026-11-16-restructure.md` (record): lines 27
-- `docs/print-types/attributes/color-multi.md` (doc): lines 43, 224, 280
+- `docs/print-types/attributes/color-multi.md` (doc): lines 45, 241, 297
 - `research/reviews/2026-11-16-face-down/prompt.md` (record): lines 19
 - `research/verification/2026-11-17-first-finish/README.md` (record): lines 17
-- `src/tdmg/color_slicing.py` (code): lines 279
+- `src/tdmg/color_slicing.py` (code): lines 281
 - `tests/test_color_gcode.py` (test): lines 758
 
 Linked from kept records: `docs/plans/2026-11-16-face-down-default.md`, `docs/plans/2026-11-16-restructure.md`, `research/reviews/2026-11-16-face-down`.
@@ -893,7 +902,7 @@ Linked from kept records: `docs/plans/2026-11-16-face-down-default.md`, `docs/pl
 
 Active work, stays where it is.
 
-- `docs/design/flat.md` (doc): lines 98
+- `docs/design/flat.md` (doc): lines 120
 - `docs/design/jobs.md` (doc): lines 90
 - `docs/guide/pipeline-and-gate.md` (doc): lines 174
 - `docs/plans/2026-11-16-restructure.md` (record): lines 77
@@ -910,7 +919,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`.
 
 ### `research/verification/2026-11-17-owner-fixture-pixels`
 
-- `docs/STATUS.md` (status): lines 395
+- `docs/STATUS.md` (status): lines 431
 - `tests/conftest.py` (test): lines 17, 54, 116
 
 ### `research/verification/2026-11-19-widen-lines`
@@ -919,11 +928,11 @@ Linked from kept records: `docs/plans/2026-11-16-restructure.md`.
 - `docs/guide/input-interpretation.md` (doc): lines 138
 - `docs/plans/2026-11-19-widen-lines-design.md` (record): lines 14
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 13
-- `docs/print-types/attributes/color-multi.md` (doc): lines 520
+- `docs/print-types/attributes/color-multi.md` (doc): lines 543
 - `research/reviews/2026-11-19-widen-lines/prompt-fixes2.md` (record): lines 3
 - `research/reviews/2026-11-19-widen-lines/prompt.md` (record): lines 1
 - `research/verification/2026-11-22-thin-line-print/README.md` (record): lines 25
-- `rules/color.yaml` (rule): lines 195, 230, 244, 258, 272, 286, 300
+- `rules/color.yaml` (rule): lines 240, 275, 289, 303, 317, 331, 345
 - `src/tdmg/color_lines.py` (code): lines 56
 
 Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/plans/2026-11-19-widen-lines.md`, `research/reviews/2026-11-19-widen-lines`, `research/verification/2026-11-22-thin-line-print`.
@@ -936,13 +945,13 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 327, 356
 - `docs/plans/2026-11-22-gap-lines-design.md` (record): lines 12
 - `docs/plans/2026-11-23-gap-lines.md` (record): lines 16, 64, 181
-- `docs/print-types/attributes/color-multi.md` (doc): lines 47, 99, 395, 523
+- `docs/print-types/attributes/color-multi.md` (doc): lines 49, 106, 418, 546
 - `research/reviews/2026-11-19-widen-lines/README.md` (record): lines 52
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage-fixes.md` (record): lines 3
 - `research/reviews/2026-11-19-widen-lines/prompt-line-coverage.md` (record): lines 5
 - `research/reviews/2026-11-23-gap-lines/prompt-docs.md` (record): lines 3
 - `research/reviews/2026-11-23-gap-lines/prompt-gap-lines.md` (record): lines 3, 8
-- `rules/color.yaml` (rule): lines 210, 220
+- `rules/color.yaml` (rule): lines 255, 265
 - `src/tdmg/printed.py` (code): lines 104
 - `tests/test_rules.py` (test): lines 122
 
@@ -950,35 +959,38 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 
 ### `research/verification/2026-12-01-traced-outline`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 355
-- `docs/STATUS.md` (status): lines 301
-- `docs/design/color.md` (doc): lines 90, 151
-- `docs/guide/pipeline-and-gate.md` (doc): lines 545
+- `.claude/skills/make-print/SKILL.md` (doc): lines 361
+- `docs/STATUS.md` (status): lines 303, 330
+- `docs/design/color.md` (doc): lines 90, 166
+- `docs/guide/pipeline-and-gate.md` (doc): lines 534, 557
+- `docs/plans/2026-12-01-hanging-hole-design.md` (record): lines 90
 - `docs/plans/2026-12-01-traced-outline-and-hole.md` (record): lines 141, 156, 161, 166, 892, 906, 928
-- `docs/plans/2026-12-01-traced-outline-design.md` (record): lines 11
-- `docs/print-types/attributes/color-multi.md` (doc): lines 375, 528
+- `docs/plans/2026-12-01-traced-outline-design.md` (record): lines 11, 143
+- `docs/print-types/attributes/color-multi.md` (doc): lines 398, 551
 - `research/reviews/2026-12-01-traced-outline-and-hole/README.md` (record): lines 28
 - `research/reviews/2026-12-01-traced-outline-and-hole/codex-review-traced-outline-and-hole.txt` (record): lines 24
+- `research/reviews/2026-12-01-traced-outline-and-hole/prompt-edge-and-rim.md` (record): lines 3, 12
 - `research/reviews/2026-12-01-traced-outline-and-hole/prompt-traced-outline-and-hole.md` (record): lines 14
-- `rules/color.yaml` (rule): lines 135, 140, 145, 160, 165, 170, 175
-- `src/tdmg/color_trace.py` (code): lines 12, 107
+- `rules/color.yaml` (rule): lines 135, 140, 145, 160, 165, 170, 175, 190, 195, 200, 205, 210, 215, 220
+- `src/tdmg/color_trace.py` (code): lines 12, 120
+- `src/tdmg/hole_rim.py` (code): lines 9
 - `tests/test_measure_trace.py` (test): lines 1, 15
-- `tests/test_rules.py` (test): lines 137, 150
+- `tests/test_rules.py` (test): lines 137, 150, 168
 
-Linked from kept records: `docs/plans/2026-12-01-traced-outline-and-hole.md`, `docs/plans/2026-12-01-traced-outline-design.md`, `research/reviews/2026-12-01-traced-outline-and-hole`.
+Linked from kept records: `docs/plans/2026-12-01-hanging-hole-design.md`, `docs/plans/2026-12-01-traced-outline-and-hole.md`, `docs/plans/2026-12-01-traced-outline-design.md`, `research/reviews/2026-12-01-traced-outline-and-hole`.
 
 ### `research_notes/Image to printable 3D model landscape`
 
 Kept in place (design section 6).
 
 - `docs/PLAN.md` (doc): lines 271, 284
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 89
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 103
 - `docs/print-types/recipes/r1-flat-single.md` (doc): lines 72
 - `research/reviews/2026-11-09-codex/prompt-plan.txt` (record): lines 5
 - `research/reviews/2026-11-09-codex/prompt-research-fidelity.txt` (record): lines 7
 - `rules/acceptance.yaml` (rule): lines 14
 - `rules/articulation-flat.yaml` (rule): lines 11, 27
-- `rules/color.yaml` (rule): lines 363, 368, 373
+- `rules/color.yaml` (rule): lines 408, 413, 418
 - `rules/fdm.yaml` (rule): lines 10, 16, 30, 45, 51, 64, 70, 85, 98, 111, 125
 - `rules/format.yaml` (rule): lines 10, 24, 37, 52, 57
 - `rules/geometry-flat.yaml` (rule): lines 9, 24, 39, 45
@@ -1005,7 +1017,7 @@ Linked from kept records: `docs/plans/2026-11-10-subject-selection.md`.
 Active work, stays where it is.
 
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 5
-- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 209, 417
+- `src/tdmg/color_slicing.py` (code, ambiguous name): lines 211, 419
 - `src/tdmg/printed.py` (code, ambiguous name): lines 75, 1077
 - `src/tdmg/slicing.py` (code, ambiguous name): lines 172
 - `tests/test_color_slice.py` (test, ambiguous name): lines 793
@@ -1022,7 +1034,7 @@ Kept in place (design section 6).
 - `README.md` (doc): lines 20
 - `docs/print-types/attributes/assembly-single.md` (doc): lines 42
 - `docs/print-types/attributes/color-single.md` (doc): lines 39
-- `docs/print-types/attributes/geometry-flat.md` (doc): lines 92
+- `docs/print-types/attributes/geometry-flat.md` (doc): lines 106
 - `research/reviews/2026-11-09-codex/prompt-plan.txt` (record): lines 5
 - `research/reviews/2026-11-09-codex/prompt-research-factcheck.txt` (record): lines 7
 - `research/reviews/2026-11-09-codex/prompt-research-fidelity.txt` (record): lines 7
@@ -1092,7 +1104,7 @@ A mention of a whole folder, such as `research/reviews/`, not one record.
 
 - `README.md` (doc): lines 77
 - `docs/PLAN.md` (doc): lines 164, 197
-- `docs/STATUS.md` (status): lines 8, 123, 375
+- `docs/STATUS.md` (status): lines 8, 123, 411
 - `docs/design/README.md` (doc): lines 6
 - `docs/design/jobs.md` (doc): lines 29
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 44, 45, 192
@@ -1111,13 +1123,13 @@ A mention of a whole folder, such as `research/reviews/`, not one record.
 ### `research/reviews`
 
 - `CLAUDE.md` (doc): lines 43
-- `docs/STATUS.md` (status): lines 442
+- `docs/STATUS.md` (status): lines 478
 - `docs/plans/2026-11-11-color-palette.md` (record): lines 556
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 232
 
 ### `research/verification`
 
-- `docs/STATUS.md` (status): lines 429
+- `docs/STATUS.md` (status): lines 465
 - `docs/plans/2026-11-16-restructure-design.md` (record): lines 128
 - `docs/plans/2026-11-16-restructure.md` (record): lines 117
 - `research/reviews/2026-11-16-restructure-design/antigravity-review.txt` (record): lines 7, 17, 21, 22, 40, 51, 214, 232, 279, 280
@@ -1139,8 +1151,8 @@ A machine-read file names a review by a date that several review folders share. 
 | File | Line | Text | Candidates |
 |---|---|---|---|
 | `profiles/printers/bambu-a1.yaml` | 44 | `Codex, 2026-11-09); not fetched by us ac` | `research/reviews/2026-11-09-codex`, `research/reviews/2026-11-09-pc` |
-| `src/tdmg/color_slicing.py` | 209 | `Codex review 2026-11-16, research/review` | `research/reviews/2026-11-16-face-down`, `research/reviews/2026-11-16-restructure`, `research/reviews/2026-11-16-restructure-design` |
-| `src/tdmg/color_slicing.py` | 417 | `Codex review 2026-11-16, research/review` | `research/reviews/2026-11-16-face-down`, `research/reviews/2026-11-16-restructure`, `research/reviews/2026-11-16-restructure-design` |
+| `src/tdmg/color_slicing.py` | 211 | `Codex review 2026-11-16, research/review` | `research/reviews/2026-11-16-face-down`, `research/reviews/2026-11-16-restructure`, `research/reviews/2026-11-16-restructure-design` |
+| `src/tdmg/color_slicing.py` | 419 | `Codex review 2026-11-16, research/review` | `research/reviews/2026-11-16-face-down`, `research/reviews/2026-11-16-restructure`, `research/reviews/2026-11-16-restructure-design` |
 | `src/tdmg/portability.py` | 440 | `Codex review 2026-11-11, research/review` | `research/reviews/2026-11-11-color-palette`, `research/reviews/2026-11-11-portability` |
 | `src/tdmg/portability.py` | 631 | `Codex review 2026-11-11, research/review` | `research/reviews/2026-11-11-color-palette`, `research/reviews/2026-11-11-portability` |
 | `src/tdmg/printed.py` | 75 | `Codex review 2026-11-16, research/review` | `research/reviews/2026-11-16-face-down`, `research/reviews/2026-11-16-restructure`, `research/reviews/2026-11-16-restructure-design` |
@@ -1171,15 +1183,30 @@ A machine-read file mentions a review with no date and no review path on the sam
 | `src/tdmg/color_gcode.py` | 1202 | `review of Task 5b).` | a named review with no record folder |
 | `src/tdmg/color_slicing.py` | 28 | `Codex review of gap lines, finding 1); s` | no review number or date |
 | `src/tdmg/color_slicing.py` | 28 | `review of gap lines, finding 1); shells` | a named review with no record folder |
-| `src/tdmg/color_slicing.py` | 992 | `Codex review of gap lines, finding 1), a` | no review number or date |
-| `src/tdmg/color_slicing.py` | 992 | `review of gap lines, finding 1), and its` | a named review with no record folder |
-| `src/tdmg/color_slicing.py` | 1029 | `Codex review of gap lines, round 2) a pa` | no review number or date |
-| `src/tdmg/color_slicing.py` | 1029 | `review of gap lines, round 2) a` | a named review with no record folder |
-| `src/tdmg/colored_flat.py` | 258 | `review of the fixes, 2026-11-19, finding` | a named review with no record folder |
-| `src/tdmg/colored_flat.py` | 379 | `review of gap` | a named review with no record folder |
-| `src/tdmg/colors.py` | 250 | `review of gap Tasks 1-2):` | a named review with no record folder |
-| `src/tdmg/colors.py` | 395 | `Codex review of the fixes), and under ou` | no review number or date |
-| `src/tdmg/colors.py` | 395 | `review of the fixes), and under outlines` | a named review with no record folder |
+| `src/tdmg/color_slicing.py` | 627 | `Codex's review of the edge and rim fix,` | no review number or date |
+| `src/tdmg/color_slicing.py` | 627 | `review of the edge and rim fix, Medium 2` | a named review with no record folder |
+| `src/tdmg/color_slicing.py` | 774 | `Codex's review of the edge and rim fix,` | no review number or date |
+| `src/tdmg/color_slicing.py` | 774 | `review of the edge and rim fix,` | a named review with no record folder |
+| `src/tdmg/color_slicing.py` | 1106 | `Codex review of gap lines, finding 1), a` | no review number or date |
+| `src/tdmg/color_slicing.py` | 1106 | `review of gap lines, finding 1), and its` | a named review with no record folder |
+| `src/tdmg/color_slicing.py` | 1143 | `Codex review of gap lines, round 2) a pa` | no review number or date |
+| `src/tdmg/color_slicing.py` | 1143 | `review of gap lines, round 2) a` | a named review with no record folder |
+| `src/tdmg/colored_flat.py` | 275 | `review of the fixes, 2026-11-19, finding` | a named review with no record folder |
+| `src/tdmg/colored_flat.py` | 396 | `review of gap` | a named review with no record folder |
+| `src/tdmg/colored_flat.py` | 1181 | `Codex's review, Medium 2). rim": {"metho` | no review number or date |
+| `src/tdmg/colors.py` | 251 | `review of gap Tasks 1-2):` | a named review with no record folder |
+| `src/tdmg/colors.py` | 401 | `Codex review of the fixes), and under ou` | no review number or date |
+| `src/tdmg/colors.py` | 401 | `review of the fixes), and under outlines` | a named review with no record folder |
+| `src/tdmg/hole_rim.py` | 40 | `Codex's review of the fixes: cutting the` | no review number or date |
+| `src/tdmg/hole_rim.py` | 40 | `review of the fixes: cutting the side of` | a named review with no record folder |
+| `src/tdmg/hole_rim.py` | 54 | `Codex's case. Without the ring limit the` | no review number or date |
+| `src/tdmg/hole_rim.py` | 60 | `Codex's review of the edge and rim fix,` | no review number or date |
+| `src/tdmg/hole_rim.py` | 60 | `review of the edge and rim fix, Medium 1` | a named review with no record folder |
+| `src/tdmg/hole_rim.py` | 68 | `Codex's second review of the fixes showe` | no review number or date |
+| `src/tdmg/hole_rim.py` | 68 | `review of the fixes showed that the` | a named review with no record folder |
+| `src/tdmg/hole_rim.py` | 197 | `Codex's review of the fixes). Each remov` | no review number or date |
+| `src/tdmg/hole_rim.py` | 197 | `review of the fixes).` | a named review with no record folder |
+| `src/tdmg/hole_rim.py` | 305 | `Codex's second review of the fixes showe` | no review folder dated 2026-12-03 |
 | `src/tdmg/printed.py` | 935 | `Codex review of Task 5b, research/review` | no review number or date |
 | `src/tdmg/printed.py` | 1369 | `Codex review of that day, finding 1, whe` | no review number or date |
 | `src/tdmg/printed.py` | 1369 | `review of that day, finding 1, where ref` | a named review with no record folder |
@@ -1210,9 +1237,15 @@ A machine-read file mentions a review with no date and no review path on the sam
 | `tests/test_color_slice.py` | 1386 | `Codex review of gap lines, round 2: ever` | no review number or date |
 | `tests/test_color_slice.py` | 1386 | `review of gap lines, round 2: every groo` | a named review with no record folder |
 | `tests/test_color_slice.py` | 1409 | `Codex round 2: one centre_lines entry de` | no review number or date |
-| `tests/test_color_slice.py` | 1680 | `Codex's reproduction: the loaded rule's` | no review number or date |
+| `tests/test_color_slice.py` | 1606 | `Codex's review, Medium 2).""" from tdmg.` | no review number or date |
+| `tests/test_color_slice.py` | 1639 | `Codex Medium 2, first reproduction: open` | no review number or date |
+| `tests/test_color_slice.py` | 1709 | `Codex Medium 2, second reproduction: edg` | no review number or date |
+| `tests/test_color_slice.py` | 1813 | `Codex's reproduction: the loaded rule's` | no review number or date |
 | `tests/test_colored_flat.py` | 919 | `review of the fixes, 2026-11-19, finding` | a named review with no record folder |
 | `tests/test_colored_flat.py` | 1119 | `review of Tasks 3-4: grooves at S's edge` | a named review with no record folder |
+| `tests/test_colored_flat.py` | 1619 | `Codex's review, Medium 2). assert rec["i` | no review number or date |
+| `tests/test_colored_flat.py` | 1686 | `Codex's second review of the fixes; the` | no review number or date |
+| `tests/test_colored_flat.py` | 1686 | `review of the fixes; the controller's` | a named review with no record folder |
 | `tests/test_colors.py` | 1665 | `Codex review: what verify_colors must re` | no review number or date |
 | `tests/test_colors.py` | 1942 | `review of the fixes, 2026-11-19, finding` | a named review with no record folder |
 | `tests/test_colors.py` | 2683 | `review of gap Tasks 1-2, M5.` | a named review with no record folder |
@@ -1221,6 +1254,16 @@ A machine-read file mentions a review with no date and no review path on the sam
 | `tests/test_finish.py` | 323 | `review of the restructure, finding 5).` | a named review with no record folder |
 | `tests/test_finish.py` | 1013 | `Codex review of the restructure, finding` | no review number or date |
 | `tests/test_finish.py` | 1013 | `review of the` | a named review with no record folder |
+| `tests/test_hole_rim.py` | 127 | `Codex's reproduction: a 20 x 20 mm squar` | no review number or date |
+| `tests/test_hole_rim.py` | 149 | `Codex Medium 1: the nearest kept color c` | no review number or date |
+| `tests/test_hole_rim.py` | 153 | `Codex's second review of the fixes). The` | no review number or date |
+| `tests/test_hole_rim.py` | 153 | `review of the` | a named review with no record folder |
+| `tests/test_hole_rim.py` | 234 | `Codex's review of the fixes (codex-revie` | no review number or date |
+| `tests/test_hole_rim.py` | 234 | `review of the fixes (codex-review-edge-a` | a named review with no record folder |
+| `tests/test_hole_rim.py` | 237 | `Codex's reproduction: a 400 x 400 fine m` | no review number or date |
+| `tests/test_hole_rim.py` | 307 | `Codex's second review of the fixes, code` | no review number or date |
+| `tests/test_hole_rim.py` | 307 | `review of the fixes,` | a named review with no record folder |
+| `tests/test_hole_rim.py` | 333 | `Codex: the cleanup made 20 pieces that a` | no review number or date |
 | `tests/test_job_confirm.py` | 386 | `Codex review of the restructure, finding` | no review number or date |
 | `tests/test_job_confirm.py` | 386 | `review of the restructure,` | a named review with no record folder |
 | `tests/test_job_confirm.py` | 532 | `Codex review, finding 5). assert result.` | no review number or date |
@@ -1235,6 +1278,7 @@ A machine-read file mentions a review with no date and no review path on the sam
 | `tests/test_printed.py` | 752 | `Codex item 3: five nominal layers, all c` | no review number or date |
 | `tests/test_printed.py` | 758 | `Codex item 4: hardly any plastic for ful` | no review number or date |
 | `tests/test_printed.py` | 799 | `Codex item 5: a 0.44 mm hole centred at` | no review number or date |
+| `tests/test_rules.py` | 158 | `review of the edge and rim fix).` | a named review with no record folder |
 | `tests/test_slice.py` | 753 | `Codex item 2: the G-code stops after 2 o` | no review number or date |
 | `tests/test_threemf.py` | 565 | `review of R2 step 4 Tasks 3-4, r34/holes` | a named review with no record folder |
 
@@ -1263,17 +1307,17 @@ References this script could not tie to one record: a built path that stops at a
 
 | File | Line | Text | Why |
 |---|---|---|---|
-| `.claude/skills/make-print/SKILL.md` | 594 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
-| `.claude/skills/make-print/SKILL.md` | 596 | `research/verification/DATE-TOPIC/` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 607 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 609 | `research/verification/DATE-TOPIC/` | names no record in the tree |
 | `README.md` | 77 | `research/README.md` | names no record in the tree |
 | `docs/PLAN.md` | 165 | `research/README.md` | names no record in the tree |
 | `docs/STATUS.md` | 8 | `research/README.md` | names no record in the tree |
 | `docs/STATUS.md` | 123 | `research/README.md` | names no record in the tree |
-| `docs/STATUS.md` | 428 | `research/README.md` | names no record in the tree |
+| `docs/STATUS.md` | 464 | `research/README.md` | names no record in the tree |
 | `docs/design/README.md` | 24 | `research/README.md` | names no record in the tree |
-| `docs/design/flat.md` | 105 | `research/reviews/2026-11-10-flat/` | names no record in the tree |
-| `docs/design/flat.md` | 111 | `research/reviews/2026-11-10-smoothing/` | names no record in the tree |
-| `docs/design/flat.md` | 118 | `research/verification/2026-11-10-flat-geometry/` | names no record in the tree |
+| `docs/design/flat.md` | 127 | `research/reviews/2026-11-10-flat/` | names no record in the tree |
+| `docs/design/flat.md` | 133 | `research/reviews/2026-11-10-smoothing/` | names no record in the tree |
+| `docs/design/flat.md` | 140 | `research/verification/2026-11-10-flat-geometry/` | names no record in the tree |
 | `docs/design/selection.md` | 54 | `research/reviews/2026-11-10-selection/` | names no record in the tree |
 | `docs/design/slicing.md` | 116 | `research/reviews/2026-11-10-slicer/` | names no record in the tree |
 | `docs/plans/2026-11-10-flat-geometry.md` | 432 | `research/verification/2026-11-10-flat-geometry/README.md` | names no record in the tree |

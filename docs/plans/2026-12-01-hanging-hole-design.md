@@ -81,3 +81,23 @@ The owner chose its form on 2026-12-01 (below).
   between filament colors.
 - A hole placed by a point the owner picks, a ring around the hole, and R1 holes: not
   built until asked for.
+
+## Addendum 2026-12-02: the colors at the hole's edge
+
+**Found:** on `roadie-holiday-ornament` the hole, cut after the colors, leaves a thin red
+crescent between the hole and the traced black line on the skin layers. OrcaSlicer
+prints no bead there, and `F3.edge_coverage` fails at the hole on both faces; no outline
+width fixes it (evidence: `research/verification/2026-12-01-traced-outline/README.md`,
+addendum "The outer edge"). `F3.hole_wall` passes: the plastic is there below the skin.
+
+**The owner's choice (2026-12-02):** "Fix outer edge + hole (Recommended)".
+
+**Design:** after the hole is placed, the fine map is cleaned again around the hole's
+edge, with the hole counted as outside the model: color pieces too thin to print that
+touch the hole take, pixel by pixel, the color of the nearest pixel of another color that
+stays (or a kept pixel of their own color), and a traced line meeting the rim is widened
+as at the outer edge. (Changed 2026-12-03, after the Codex reviews of the build: first
+"the nearest kept color", which could cut a line beside the hole into a neck. A
+postcondition now refuses a hole whose cleanup would still leave a new piece too thin to
+print; `tdmg.hole_rim` has the method.) Away from the hole the fine map is unchanged, so `top.png` equals
+`regions.png` except at the hole, which `regions.png` does not show.

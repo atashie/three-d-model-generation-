@@ -38,6 +38,19 @@ A shape made by tracing an outline from an image and extruding it straight up: k
      fits, rounded down to 2 decimals.
    - It is cut from the outline after the colors are placed, so every body has it.
      `colored.json` records it (`hole`), and `top.png` shows it.
+   - Then the colors at its rim are cleaned again with the hole counted as outside
+     (`tdmg.hole_rim`, added 2026-12-02). A traced line (`outlines: trace`) meeting the
+     rim is first widened to `color.outline.trace_edge_width`. Then a color piece that
+     touches the hole and is narrower there than the larger of
+     `flat.sliver.opening_width` and `color.outline.trace_edge_width` (0.55 mm) gives
+     its thin part, pixel by pixel, to the nearest pixel of another color that stays (or
+     a kept pixel of its own color). A thin piece that does not touch the hole is not
+     cut. The ring just beyond the rim is then cleaned once at
+     `flat.sliver.opening_width`. Only pixels within the halo's reach of the hole
+     change. A postcondition refuses the hole, with nothing written, if the cleanup
+     would leave a new color piece that a 0.4 mm opening removes whole or splits ("try
+     another hole diameter"). `colored.json`'s `hole.rim` gives the counts. See
+     [C2 multicolor](color-multi.md).
 
 ## Parameters
 
@@ -52,6 +65,7 @@ A shape made by tracing an outline from an image and extruding it straight up: k
 | `fdm.hole.min_diameter` | Smallest hole (2.0 mm, for a hole 2 to 6 mm deep). The least value of `colored_flat.hole_mm`, and the threshold of `F2.hole_diameter` |
 | `colored_flat.hole_mm` | Not a rule: the job setting (or `--hole-mm`) for the hanging hole's diameter in mm, given by the owner, no default. R2 only for now; R1's keychain loop is not built |
 | `fdm.wall.min_thickness` (with a hole) | The least plastic between the hanging hole and any other edge: it sets how high the hole goes, and it is the threshold of `F3.hole_wall` |
+| `flat.sliver.opening_width` and `color.outline.trace_edge_width` (with a hole) | The larger of the two (0.55 mm) is the opening of the colors at the hole's rim: a color strip there narrower than it takes its nearest kept color |
 | `fdm.text.min_char_height`, `fdm.text.emboss_min_height` | Legible text |
 
 ## Failure modes

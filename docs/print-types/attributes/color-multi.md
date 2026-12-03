@@ -33,7 +33,9 @@ clearance strip). Part 2, prints of owner plans, has begun.
 - `outlines: trace` (built 2026-12-01 to 2026-12-02): a drawn outline along every color
   border, in a JPEG or a generated image, is traced from the image on the fine map and
   grown evenly, so that a line at the 5th percentile of its width reaches
-  `outline_width_mm`; thinner parts stay thinner. See Pipeline specifics, step 2.
+  `outline_width_mm`; thinner parts stay thinner. Where the line runs along the model's
+  outer edge it is widened inward to at least `color.outline.trace_edge_width` (0.55
+  mm; added 2026-12-02). See Pipeline specifics, step 2.
 - A hanging hole (`colored_flat.hole_mm`, built 2026-12-02): a round hole through the
   model, on the vertical through its balance point. See step 2, the bodies.
 
@@ -73,7 +75,12 @@ geometry. The steps, all deterministic:
      the same amount e on each side. e is set so that a line of width w, the traced
      line's own width at the 5th percentile (`color.outline.trace_width_percentile`),
      reaches `outline_width_mm` (e is 0 if w is already that wide). Parts drawn thinner
-     than w stay thinner than `outline_width_mm`. Then every color is opened at
+     than w stay thinner than `outline_width_mm`. The growth stops at the model's
+     outline, so along the outer edge the line grows inward only; wherever the line
+     touches the outer edge it is widened inward to at least
+     `color.outline.trace_edge_width` (0.55 mm), measured from the edge, without
+     spreading along the edge into a neighbouring color (at 0.40 to 0.45 mm wide there,
+     OrcaSlicer printed no bead on `roadie-holiday-ornament`). Then every color is opened at
      `flat.sliver.opening_width` on the fine map: a line part still narrower than that
      is removed, and a color strip narrower than that between two lines becomes line.
      The line color is a palette color: an existing final color with the core's color,
@@ -121,9 +128,10 @@ the rules; see the [pipeline guide](../../guide/pipeline-and-gate.md). A `widen`
 and host, its ridge (centre line), and `drawn` (widen) or `cut` (gap, with `mode:
 "gap"`), with the reason when not. A `remove` plan's record stays `tdmg.colors/4`, byte
 for byte as before the setting existed. A `trace` plan's record is `tdmg.colors/6`, with
-a `trace` block (method `traced-outline/2`): the line's color and palette index, w
+a `trace` block (method `traced-outline/3`): the line's color and palette index, w
 (`traced_width_px`, `traced_width_mm`, `width_percentile`), W, the growth (`grow_px`,
-`grow_mm`), the blur and the opening. Its `regions.png` shows the traced line, exactly as
+`grow_mm`), the blur, the opening and the edge width (`edge_width_mm`,
+`edge_width_px`). Its `regions.png` shows the traced line, exactly as
 it is built, with a legend row; `labels.png` is the drop plan's map, without the line.
 
 **Step 2, the bodies:** `tdmg flat SELECTION_DIR --colors COLORS_DIR --thickness-mm T
@@ -162,15 +170,24 @@ The silhouette is R1's, made by the same code and clipped to the image box.
   map by the same call as the preview, on the same inputs, so the model has exactly the
   line `regions.png` shows. The line is an ordinary inlay in its color. A trace plan gets
   the AMS version only: a traced outline is unrealistic to glue on, as a kept one is.
-  `colored.json`'s `trace` block gives the line's color, w, the growth and the trace's
-  pixel counts.
+  `colored.json`'s `trace` block gives the line's color, w, the growth, the edge width
+  and the trace's pixel counts (`edge_px`: made line at the outer edge).
 - **A hanging hole** (`--hole-mm D`, or `colored_flat.hole_mm` in a job; no default): a
   round through-hole of diameter D on the vertical line through the balance point (the
   area centroid of the model's outline), as high as it fits with
   `fdm.wall.min_thickness` of plastic to every edge. It is cut after the colors are
-  placed, so every body has it and no outline ring is drawn around it. If it does not
+  placed, so every body has it and no outline ring is drawn around it. Then the colors
+  at its rim are cleaned again with the hole counted as outside (`tdmg.hole_rim`): a
+  color strip at the rim narrower than the larger of `flat.sliver.opening_width` and
+  `color.outline.trace_edge_width` (0.55 mm) and touching the hole takes its
+  neighbours' colors (then the ring beside the rim is cleaned once at
+  `flat.sliver.opening_width`), and under `trace` a traced line meeting the rim is first
+  widened to the edge width. Only pixels near the hole change. If the cleanup would leave
+  a new color piece that a 0.4 mm opening removes whole or splits, the build stops
+  ("try another hole diameter"). If the hole does not
   fit, nothing is written, and the message names the largest diameter that fits. It is
-  recorded in `colored.json` (`hole`) and shown in `top.png` (not in `regions.png`).
+  recorded in `colored.json` (`hole`, with its `rim`) and shown in `top.png` (not in
+  `regions.png`).
   Details: [G1 flat](geometry-flat.md) and the
   [pipeline guide](../../guide/pipeline-and-gate.md).
 
@@ -338,6 +355,12 @@ skin strip on 2026-11-15 and skipped the clearance strip. Record:
   before the line is traced, against JPEG noise.
 - `color.outline.trace_width_percentile` (5): under `trace`, the percentile of the
   traced line's widths taken as its width w, which sets the growth.
+- `color.outline.trace_edge_width` (0.55 mm): under `trace`, the least width of the line
+  where it touches the model's outer edge or a hanging hole's rim. A tool limit, from a
+  software measurement on one image with the pinned OrcaSlicer profile (face up; the
+  face-down first layer needs about 0.70 mm); not printed. It also sets the opening at
+  a hanging hole's rim (the larger of it and `flat.sliver.opening_width`). It holds for
+  OrcaSlicer 2.5.0 with the pinned profile only.
 - `fdm.hole.min_diameter` and `fdm.wall.min_thickness`: with a hanging hole, the
   smallest hole and the least plastic around it (see [G1 flat](geometry-flat.md)). Both
   are empirical values from published design guidelines, untested on our A1.
@@ -526,10 +549,13 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
   and the dead ends); the `keep` measurements, the prototypes, the built trace measured on
   `roadie-holiday-ornament` and the owner's choice of the 5th percentile:
   [the traced outline record](../../../research/verification/2026-12-01-traced-outline/README.md)
-  and its addendum. The rules `color.outline.trace_blur_px` and
-  `color.outline.trace_width_percentile` cite it.
+  and its addenda; the outer edge (the line's width there against the slicer's beads,
+  per outline width, and the owner's choice "Fix outer edge + hole (Recommended)") in
+  its addendum "The outer edge (2026-12-02)". The rules `color.outline.trace_blur_px`,
+  `color.outline.trace_width_percentile` and `color.outline.trace_edge_width` cite it.
 - The hanging hole: the design
-  [hanging hole](../../plans/2026-12-01-hanging-hole-design.md) and the
+  [hanging hole](../../plans/2026-12-01-hanging-hole-design.md) (with its addendum on the
+  colors at the hole's edge) and the
   [plan](../../plans/2026-12-01-traced-outline-and-hole.md) (with the placement change
   made while building Task 9).
 
@@ -582,8 +608,13 @@ print, and none is done. `tdmg strip` can still make the clearance strip.
   those were lines inside one color). It was measured on one generated JPEG; on photos
   (`roadie-mural`) it is untested. It cannot be combined with `thin_lines: widen` or
   `gap` yet.
-- Outline-kept plans can FAIL face down (above); whether a traced plan does too is not
-  yet measured on an owner plan.
+- Outline-kept plans can be NOT CERTIFIED face down (above), and so is the traced
+  `roadie-holiday-ornament`: its first layer needs the line about 0.70 mm wide at the
+  outer edge, more than the 0.55 mm of `color.outline.trace_edge_width`. Face up, with the
+  edge widened, the line has no edge sample over the allowance; red pieces about
+  0.48 mm wide at the hanging hole's rim were then the only failure, so the rim's opening
+  became 0.55 mm, and face up is PRINTABLE (2026-12-02, software only, a scratch copy;
+  the traced outline record's addendum "The outer edge").
 - The glue plates are not checked for a hanging hole: the hole is cut in the glue bodies
   too, but nothing measures a glue piece's hole edge, and the glue verdict does not
   require the hole checks.

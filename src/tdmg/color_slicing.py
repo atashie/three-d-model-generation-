@@ -120,6 +120,7 @@ from tdmg.color_gcode import (
     required_check_ids,
 )
 from tdmg.color_geometry import snap_move_mm, vertex_dist
+from tdmg.color_trace import EDGE_SLACK
 from tdmg.colored_flat import (
     ALGORITHM as COLORFLAT_ALGORITHM,
 )
@@ -142,6 +143,7 @@ from tdmg.flat import QUAD_SEGS, STL_COORD_RTOL
 from tdmg.flat import _body_count as body_count
 from tdmg.hanging_hole import HOLE_METHOD, HOLE_RULE
 from tdmg.hanging_hole import WALL_RULE as HOLE_WALL_RULE
+from tdmg.hole_rim import RIM_METHOD
 from tdmg.orca_input import ENCODING as ORCA_ENCODING
 from tdmg.orca_input import ORCA_INPUT_NAME, filament_map, turn_over, write_orca_input
 from tdmg.portability import (
@@ -513,6 +515,37 @@ def _point(v) -> bool:
     return isinstance(v, list) and len(v) == 2 and all(_real(c) for c in v)
 
 
+def _pixel_count(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+# The rules whose larger value is the rim's opening (identity.params.hole.rim_opening_mm).
+RIM_OPENING_RULES = ("flat.sliver.opening_width", "color.outline.trace_edge_width")
+
+# The hole block's rim (tdmg.colored_flat.rim_record): each key and what it must be.
+RIM_BLOCK = {
+    "method": lambda v: v == RIM_METHOD,
+    "opening_mm": lambda v: _real(v) and v > 0,
+    "opening_px": lambda v: _real(v) and v > 0,
+    "halo_opening_px": lambda v: _real(v) and v > 0,
+    "edge_width_px": lambda v: v is None or (_real(v) and v > 0),
+    "reach_px": lambda v: _real(v) and v > 0,
+    "halo_px": lambda v: _real(v) and v > 0,
+    "widened_px": _pixel_count,
+    "cleaned_px": _pixel_count,
+    "halo_cleaned_px": _pixel_count,
+    "checked": lambda v: v is True,
+}
+# identity.params.hole.rim's keys (tdmg.colored_flat): the method, the plan's scale and
+# supersample that bind the rim's pixel widths, and the two openings with their rules.
+RIM_IDENTITY_KEYS = ("method", "mm_per_px", "supersample", "opening_mm", "halo_opening_mm")
+
+
+def _rim(v) -> bool:
+    return (isinstance(v, dict) and set(v) == set(RIM_BLOCK)
+            and all(ok(v[k]) for k, ok in RIM_BLOCK.items()))
+
+
 # colored.json's hole block (tdmg.colored_flat.hole_record): each key and what it must be.
 HOLE_BLOCK = {
     "method": lambda v: v == HOLE_METHOD,
@@ -526,6 +559,7 @@ HOLE_BLOCK = {
     "clearance_mm": lambda v: _real(v) and v >= 0,
     "rules": lambda v: (isinstance(v, dict) and set(v) == {HOLE_WALL_RULE, HOLE_RULE}
                         and all(_real(x) for x in v.values())),
+    "rim": _rim,
     "line": lambda v: isinstance(v, str),
     "notes": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v),
 }
@@ -584,6 +618,19 @@ def _check_hole(record: dict, identity_hole, path: Path) -> None:
       recorded, not today's rule: round 3, finding 1). Whether today's rules still give
       those values is not judged here: tdmg job run makes a stage stale when the rules
       change, and tdmg library verify rebuilds under today's rules.
+    - rim (tdmg.colored_flat.rim_record, RIM_BLOCK; _check_rim): against
+      identity.params.hole.rim (RIM_IDENTITY_KEYS): the same method; its supersample is
+      identity.params.supersample; its opening_mm is {value, rules} with the two
+      RIM_OPENING_RULES and value their larger; its halo_opening_mm and the opening rule's
+      value are identity.params.opening_mm's; rim opening_mm is the opening's value;
+      opening_px and halo_opening_px are their mm values / its mm_per_px (the plan's
+      scale; Codex's review of the edge and rim fix, Medium 2); edge_width_px is set
+      exactly when the record has a trace block, whose edge_width_mm must be the identity's
+      color.outline.trace_edge_width and edge_width_px that / mm_per_px; widened_px is 0
+      without it; reach_px is max(opening_px, edge_width_px) x the supersample +
+      tdmg.color_trace.EDGE_SLACK and halo_px is reach_px + halo_opening_px x the
+      supersample + EDGE_SLACK (floats within HOLE_FLOAT_TOL). The counts are the build's
+      own and are not recomputed here.
     The block is not compared with the meshes: colored.json does not record the gridded
     silhouette, and the hole checks' measurements are the record's own."""
     block = record.get("hole")
@@ -686,6 +733,73 @@ def _check_hole(record: dict, identity_hole, path: Path) -> None:
     if missing[0] != missing[1]:
         raise SlicerError(f"{path} is inconsistent: one hole check finds the hole and the "
                           "other does not")
+    _check_rim(record, block["rim"], identity_hole.get("rim"), refuse)
+
+
+def _check_rim(record: dict, rim: dict, bound, refuse) -> None:
+    """The hole block's rim against identity.params.hole.rim (bound) and the record
+    (_check_hole's docstring). refuse raises SlicerError."""
+    params = record["identity"]["params"]
+    if not (isinstance(bound, dict) and set(bound) == set(RIM_IDENTITY_KEYS)):
+        refuse(f"rim cannot be checked: identity.params.hole.rim is not a dict with "
+               f"{list(RIM_IDENTITY_KEYS)}")
+    if bound["method"] != rim["method"]:
+        refuse("rim method is not identity.params.hole.rim's")
+    mm_per_px, s = bound["mm_per_px"], bound["supersample"]
+    if not (_real(mm_per_px) and mm_per_px > 0):
+        refuse("rim cannot be checked: identity.params.hole.rim's mm_per_px is not a number "
+               "above 0")
+    if not (isinstance(s, int) and not isinstance(s, bool) and s >= 1
+            and s == params.get("supersample")):
+        refuse("identity.params.hole.rim's supersample is not identity.params.supersample")
+    opening, halo = bound["opening_mm"], bound["halo_opening_mm"]
+    rules = opening.get("rules") if isinstance(opening, dict) else None
+    if not (isinstance(opening, dict) and set(opening) == {"value", "rules"}
+            and isinstance(rules, dict) and set(rules) == set(RIM_OPENING_RULES)
+            and all(_real(v) and v > 0 for v in rules.values())
+            and isinstance(halo, dict) and set(halo) == {"value", "rule"}
+            and halo["rule"] == RIM_OPENING_RULES[0] and _real(halo["value"])):
+        refuse(f"identity.params.hole.rim's opening_mm is not {{value, rules}} with the rules "
+               f"{list(RIM_OPENING_RULES)} above 0, or its halo_opening_mm not "
+               f"{{value, rule}} of {RIM_OPENING_RULES[0]}")
+    if opening["value"] != max(rules.values()):
+        refuse("identity.params.hole.rim.opening_mm's value is not the larger of its rules")
+    entry = params.get("opening_mm")
+    sliver = entry.get("value") if isinstance(entry, dict) else None
+    if rules[RIM_OPENING_RULES[0]] != sliver or halo["value"] != sliver:
+        refuse(f"identity.params.hole.rim's {RIM_OPENING_RULES[0]} is not "
+               "identity.params.opening_mm's value")
+    if rim["opening_mm"] != opening["value"]:
+        refuse("rim opening_mm is not identity.params.hole.rim.opening_mm's value")
+    # The pixel widths, bound to the plan's scale (Codex's review of the edge and rim fix,
+    # Medium 2): each is its mm value / mm_per_px, as tdmg.colored_flat computes it.
+    for key, mm in (("opening_px", opening["value"]), ("halo_opening_px", halo["value"])):
+        if not _close(rim[key], mm / mm_per_px):
+            refuse(f"rim {key} {rim[key]!r} is not {key.replace('_px', '_mm')} / mm_per_px "
+                   f"({mm / mm_per_px!r})")
+    trace = record.get("trace")
+    if (rim["edge_width_px"] is None) == (trace is not None):
+        refuse("rim edge_width_px is set exactly when the record has a trace block (a "
+               "traced line to widen at the rim)")
+    if trace is None:
+        if rim["widened_px"] != 0:
+            refuse("rim widened_px must be 0 without a line to widen")
+    else:
+        edge_mm = trace.get("edge_width_mm") if isinstance(trace, dict) else None
+        if edge_mm != rules[RIM_OPENING_RULES[1]]:
+            refuse(f"the trace block's edge_width_mm is not identity.params.hole.rim's "
+                   f"{RIM_OPENING_RULES[1]}")
+        if not _close(rim["edge_width_px"], edge_mm / mm_per_px):
+            refuse(f"rim edge_width_px {rim['edge_width_px']!r} is not the trace block's "
+                   f"edge_width_mm / mm_per_px ({edge_mm / mm_per_px!r})")
+    reach = max(rim["opening_px"], rim["edge_width_px"] or 0.0) * s + EDGE_SLACK
+    if not _close(rim["reach_px"], reach):
+        refuse(f"rim reach_px {rim['reach_px']!r} is not max(opening_px, edge_width_px) x "
+               f"the supersample + EDGE_SLACK ({reach!r})")
+    halo_px = rim["reach_px"] + rim["halo_opening_px"] * s + EDGE_SLACK
+    if not _close(rim["halo_px"], halo_px):
+        refuse(f"rim halo_px {rim['halo_px']!r} is not reach_px + halo_opening_px x the "
+               f"supersample + EDGE_SLACK ({halo_px!r})")
 
 
 def _row_facts(row: dict, path: Path) -> None:

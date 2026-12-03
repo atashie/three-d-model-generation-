@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-02 (`outlines: trace` and `colored_flat.hole_mm` built, reviewed and pushed, Tasks 1-14 of `docs/plans/2026-12-01-traced-outline-and-hole.md`, with three Codex rounds (`research/reviews/2026-12-01-traced-outline-and-hole/`); the `roadie-holiday-ornament` rerun with the owner is next).
+**Last updated:** 2026-12-02 (the traced line widened at the model's outer edge (`traced-outline/3`, rule `color.outline.trace_edge_width` 0.55 mm) and the colors at a hanging hole's rim cleaned again (`hole-rim/1`), not committed; on `roadie-holiday-ornament` (a scratch copy) face up is now PRINTABLE, face down NOT CERTIFIED, see item 11).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -291,9 +291,11 @@ has been measured with calipers, and strength is not judged.
     generated JPEG (generator "gemini"), Roadie in a Santa hat on a brown disc; the owner
     wants "only the bird.", the outline black, and "a small \"hole\" to loop string or an
     ornament hanger".
-    - Selection confirmed ("yes, that's the bird, it looks great"). Colors not confirmed.
-      The job is set to `outlines: keep`, `outline_color: [1]` (the dark green), which
-      the owner rejected for missing and bleeding borders.
+    - Selection confirmed ("yes, that's the bird, it looks great"). Colors confirmed
+      2026-12-02 under `traced-outline/2` ("Looks good, let's move toward generating the
+      printable file"); the edge widening changes `regions.png`, so that confirmation
+      will be stale after a rerun. `outlines: keep` was rejected earlier for missing and
+      bleeding borders.
     - **Traced outline:** design `docs/plans/2026-12-01-traced-outline-design.md`
       (`colors.outlines: trace`: the line traced from the image on the fine map,
       grown evenly so that a line at the 5th percentile of its width reaches 0.5 mm,
@@ -320,9 +322,43 @@ has been measured with calipers, and strength is not judged.
     - **Codex review** (Task 14, three rounds): 8 findings, 2 Medium (the hole block and
       the hole checks' statuses were not validated against the identity), all fixed with
       failing tests first; `research/reviews/2026-12-01-traced-outline-and-hole/`.
-    - **Next:** Task 15 with the owner: set
-      `outlines: trace` and `extract: 4`, confirm the colors, ask the thickness (the
-      hole check needs 2-6 mm), set `colored_flat.hole_mm=5`, build and slice.
+    - **Sliced 2026-12-02 (job set to trace, extract 4, 3 mm, 5 mm hole): NOT
+      CERTIFIED on both faces, by `F3.edge_coverage` only.** 99.9% of the edge samples
+      over the allowance were on the traced line along the outer edge, which the growth
+      (clipped to the model) left 0.40-0.45 mm wide; OrcaSlicer printed no bead there.
+      The hole, cut after the colors, left a thin red crescent beside the black line.
+      Evidence: `research/verification/2026-12-01-traced-outline/README.md`, addendum
+      "The outer edge (2026-12-02)". The owner chose "Fix outer edge + hole
+      (Recommended)"; face up is the target face.
+    - **Built (not committed):** `traced-outline/3` widens the line inward to at least
+      `color.outline.trace_edge_width` (0.55 mm, a tool limit of the pinned OrcaSlicer, software-measured, face up
+      only) wherever it touches the outer edge (`tdmg.color_trace.edge_band`), before
+      the cleanup; `tdmg.hole_rim` (`hole-rim/1`) cleans the colors at the hole's rim
+      with the hole as outside, opened at the larger of `flat.sliver.opening_width` and
+      `color.outline.trace_edge_width` (controller's decision, after a 0.48 mm red piece
+      at the rim went unprinted; any holed plan; under trace the line is widened there
+      too), recorded in `hole.rim` and checked by `tdmg slice`. Non-trace and no-hole
+      outputs byte-identical to c7c72b2 (213 files). Trace plans and holed records made before
+      are refused and must be rebuilt.
+    - **Reviews** (Codex `codex-review-edge-and-rim.txt` and Claude's): the rim's
+      colors given are now the whole map's nearest, only thin pieces that touch the hole
+      are cut (Codex's second review: cutting a line beside the rim left a 0.20 mm neck;
+      repeating the cleanup until stable crept or oscillated), the ring beyond the rim is
+      cleaned once at `flat.sliver.opening_width`, the rim's pixel widths are bound to
+      the plan's scale in `identity.params.hole.rim`, and the rule is a `tool_limit`.
+      Codex's third review showed maps where the fill still makes necks or islands; on
+      the controller's decision a postcondition (`tdmg.hole_rim.check_thin`) now refuses
+      such a hole ("try another hole diameter") rather than repairing it. On the job it
+      passes, but it costs about 4 minutes (the whole line is one piece, so the check
+      runs on the whole map).
+    - **Acceptance on a scratch copy:** face up PRINTABLE (`F3.edge_coverage` worst
+      0.172 mm); face down NOT CERTIFIED on its first layer (1.396 mm, 37.4%; needs about
+      0.70 mm), as measured. The fold line left of the hole joins the black wedge with
+      no neck. With the rim at 0.4 mm, face up had failed on 21 samples on
+      red 0.48 mm wide at the rim. The edge width was not tuned.
+    - **Next:** commit on the owner's say-so, then Task 15 with the owner: rerun the job
+      (old trace and holed records are refused), confirm the colors again
+      (`regions.png` changed along the outer edge), build, slice and print face up.
     - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is
       an ordinary color, smooth and in place, but parts under 0.4 mm are cleaned away.
 

@@ -53,6 +53,14 @@ trace_line, step by step:
 3. Growth: every fine pixel inside S whose centre is within grow_px x s of a drawn pixel's
    centre takes the line color (grow_line: an exact disc dilation). This thickens the
    line evenly on both sides, with no ridge spurs or end blobs (design item 3).
+3b. The outer edge (design, "Addendum 2026-12-02: the outline along the model's outer
+   edge"): the growth is clipped to S, so where the line meets S's edge it grows inward
+   only and ends narrower than the setting's width. edge_band widens it there: every
+   fine pixel inside S whose nearest outside pixel is one the line touches, within
+   edge_px x s plus EDGE_SLACK of it, takes the line color (edge_band's docstring has the
+   construction and its guarantee). edge_px is the rule color.outline.trace_edge_width in
+   source pixels at the plan's scale (0 leaves the edge as grown). Lines that do not
+   touch S's edge are not changed.
 4. Cleanup (design item 4): for each label present inside S, its fine pixels inside S are
    opened at opening_px x s (tdmg.color.open_mask, whose error bound is documented
    there); the union of what each opening keeps is `kept`. Every other pixel inside S
@@ -95,8 +103,13 @@ from tdmg.flat import FlatError, cleaning_params, silhouette
 
 # /2 (2026-12-02): w, the traced line's width that sets the growth, is the percentile
 # color.outline.trace_width_percentile (5) of its ridge widths, not the median (/1).
-TRACE_METHOD = "traced-outline/2"
+# /3 (2026-12-02): the line is widened where it meets the model's outer edge (step 3b,
+# edge_band, the rule color.outline.trace_edge_width), before the cleanup.
+TRACE_METHOD = "traced-outline/3"
 BLUR_RULE = "color.outline.trace_blur_px"
+# The least width of the line, measured inward from the model's outer edge, where the line
+# touches that edge (step 3b; design addendum 2026-12-02).
+EDGE_RULE = "color.outline.trace_edge_width"
 # The percentile of the traced line's ridge widths taken as its width w (traced_width_px;
 # the caller passes the rule's value). Not the outline family's stroke_width_px, its 90th
 # percentile, which counts the blurred fringe tones as family and so overstates the line
@@ -116,6 +129,12 @@ _BAND_ROWS = 512
 # smaller: srgb_to_lab makes several float64 copies of a band of (rows, W * s, 3).
 _CLASSIFY_BAND_ROWS = 128
 
+# What edge_band adds to the width to reach every pixel it must: 3 sqrt(2) / 2 fine px.
+# Part of the construction, not a threshold (edge_band's docstring derives it): a point x
+# within the width of the edge lies in a pixel whose centre is within sqrt(2) / 2 of x,
+# and the outside pixel centre nearest the edge point z nearest x is within sqrt(2) of z.
+EDGE_SLACK = 3 * math.sqrt(2) / 2
+
 # Source rows added above and below each band before the bicubic resize. Bicubic reads two
 # source rows on each side of a sample, so two rows make each band equal to the whole
 # resize (measured 2026-12-01: maximum difference 0.0 with 2 rows, 16.95 with 1). Part of
@@ -134,12 +153,14 @@ class Traced:
     fine: the new fine map, in the input's dtype, with the read-only flag set.
     drawn_px: fine pixels inside S that took the line color (before growth).
     grown_px: fine pixels that the growth added to the line.
+    edge_px: fine pixels that the widening at S's edge (step 3b) added to the line.
     cleaned_px: fine pixels whose label the cleanup changed.
     """
 
     fine: np.ndarray
     drawn_px: int
     grown_px: int
+    edge_px: int
     cleaned_px: int
 
 
@@ -260,6 +281,104 @@ def grow_line(drawn: np.ndarray, radius: float) -> np.ndarray:
     return grown.astype(bool)
 
 
+def _d2_to(target: np.ndarray) -> np.ndarray:
+    """int64: the exact squared distance from each pixel centre to the nearest True pixel
+    centre of target (scipy's exact Euclidean feature transform; which of several equally
+    near pixels it picks does not change the distance). target must have a True pixel."""
+    iy, ix = ndimage.distance_transform_edt(~target, return_distances=False,
+                                            return_indices=True)
+    dy = iy.astype(np.int64) - np.arange(target.shape[0], dtype=np.int64)[:, None]
+    dx = ix.astype(np.int64) - np.arange(target.shape[1], dtype=np.int64)[None, :]
+    return dy * dy + dx * dx
+
+
+def edge_band(line, inside, width_px, *, contact=None, beyond_outside: bool = True,
+              _band_rows=_BAND_ROWS) -> np.ndarray:
+    """bool: the pixels inside S, not line, that widen the line where it touches S's edge
+    to at least width_px, measured inward from the edge (trace_line, step 3b). All in
+    fine pixels: line and inside are bool maps of one shape; width_px >= 0 (0 gives no
+    pixel).
+
+    The construction. Outside: every pixel not inside, and, with beyond_outside, a
+    one-pixel frame beyond the array (S is clipped to the image box, so the array's edge
+    is S's edge there). The line's contacts T: the outside pixels (only those of contact,
+    when it is given, and then never the frame) that are 8-neighbours of a line pixel
+    inside. A pixel p inside, not line, is in the band when
+    - d2_out(p) <= (width_px + EDGE_SLACK)^2, d2_out being the exact squared distance from
+      p's centre to the nearest outside pixel centre, and
+    - d2_T(p) == d2_out(p): one of p's nearest outside pixels is a contact.
+    So the line grows inward along the normals of the part of S's edge it touches, and
+    not sideways along the edge: a pixel whose nearest edge is another color's stays. On
+    a straight edge it reaches one pixel beyond the contact (the 8-neighbours); where S's
+    edge is concave the normals spread and the band widens a little with depth; where it
+    is convex they meet. Lines that touch no contact are not changed.
+
+    The guarantee: where every outside pixel near a stretch of S's edge is a contact,
+    every inside pixel whose square comes within width_px of S's edge (S's real edge,
+    between the inside and outside centres) is line after widening. Proof sketch: a point
+    x of such a square is within sqrt(2)/2 of its centre p; the edge point z nearest x is
+    within width_px of x; the point z + (sqrt(2)/2) n, n the outward normal, lies in a
+    pixel whose centre is outside (or on the edge, which fine_inside counts as outside)
+    and within sqrt(2) of z. So d_out(p) <= width_px + 3 sqrt(2)/2 = width_px +
+    EDGE_SLACK. tests/test_color_trace.py checks it on a 30 degree edge.
+
+    It runs in bands of _band_rows rows (memory only), each with ceil(reach) + 2 rows of
+    margin above and below: every outside pixel within reach of a band's pixel is in its
+    window, so the distances that decide (those <= reach) are those of the whole map,
+    and the result does not depend on the band size. TraceError for an invalid
+    argument."""
+    line = np.asarray(line)
+    inside = np.asarray(inside)
+    if inside.ndim != 2 or line.shape != inside.shape:
+        raise TraceError("line and inside must be 2-D arrays of one shape")
+    if contact is not None:
+        contact = np.asarray(contact)
+        if contact.shape != inside.shape:
+            raise TraceError(f"contact must be {inside.shape}, got {contact.shape}")
+        contact = contact.astype(bool, copy=False)
+    inside = inside.astype(bool, copy=False)
+    line = line.astype(bool) & inside
+    width = _number("width_px", width_px)
+    rows = _int("_band_rows", _band_rows, 1)
+    band = np.zeros(inside.shape, bool)
+    if width == 0 or not line.any():
+        return band
+    reach = width + EDGE_SLACK
+    reach2 = reach * reach
+    margin = math.ceil(reach) + 2
+    h, w = inside.shape
+    frame = int(bool(beyond_outside))
+    ring = np.ones((3, 3), np.uint8)
+    for a in range(0, h, rows):
+        b = min(a + rows, h)
+        r0, r1 = max(0, a - margin), min(h, b + margin)
+        top = frame if r0 == 0 else 0
+        bottom = frame if r1 == h else 0
+        shape = (r1 - r0 + top + bottom, w + 2 * frame)
+        core = (slice(top, top + r1 - r0), slice(frame, frame + w))
+        ins = np.zeros(shape, bool)
+        ins[core] = inside[r0:r1]
+        lin = np.zeros(shape, bool)
+        lin[core] = line[r0:r1]
+        out = ~ins
+        if contact is None:
+            con = out
+        else:
+            con = np.zeros(shape, bool)
+            con[core] = contact[r0:r1]
+            con &= out
+        touch = con & cv2.dilate(lin.view(np.uint8), ring, borderType=cv2.BORDER_CONSTANT,
+                                 borderValue=0).astype(bool)
+        if not touch.any():
+            continue
+        d2_out = _d2_to(out)
+        sel = ins & ~lin & (d2_out <= reach2)
+        if sel.any():
+            sel &= _d2_to(touch) == d2_out
+        band[a:b] = sel[top + a - r0:top + b - r0, frame:frame + w]
+    return band
+
+
 def fine_inside(region_mm, transform: dict, shape: tuple[int, int],
                 supersample: int) -> np.ndarray:
     """bool (H * s, W * s): the fine pixels whose centres lie inside region_mm.
@@ -273,15 +392,35 @@ def fine_inside(region_mm, transform: dict, shape: tuple[int, int],
     prepared; the caller's geometry is left as it is."""
     s = _int("supersample", supersample, 1)
     h, w = (_int("shape", v, 0) for v in shape)
-    inside = np.zeros((h * s, w * s), bool)
+    return fine_inside_box(region_mm, transform, (0, h * s, 0, w * s), s)
+
+
+def fine_box_of(geometry_mm, transform: dict, supersample: int) -> tuple[int, int, int, int]:
+    """(r0, r1, c0, c1): the fine rows and columns (half-open, not clipped to any array)
+    whose pixel cells meet geometry_mm's bounding box, widened by one fine pixel: the
+    transform of fine_inside, inverted (column x/scale + x0, row y1 - y/scale, times s)."""
+    s = _int("supersample", supersample, 1)
+    scale, x0, y1 = (float(transform[k]) for k in ("scale_mm_per_px", "x0_px", "y1_px"))
+    minx, miny, maxx, maxy = geometry_mm.bounds
+    return (math.floor((y1 - maxy / scale) * s) - 1, math.ceil((y1 - miny / scale) * s) + 1,
+            math.floor((minx / scale + x0) * s) - 1, math.ceil((maxx / scale + x0) * s) + 1)
+
+
+def fine_inside_box(region_mm, transform: dict, box: tuple[int, int, int, int],
+                    supersample: int) -> np.ndarray:
+    """bool (r1 - r0, c1 - c0): fine_inside's map on the fine rows r0..r1 and columns
+    c0..c1 (half-open, box = (r0, r1, c0, c1), each at least 0), by the same arithmetic:
+    the window of the whole map's result. Only the part of the window within the
+    region's bounding box, widened by one fine pixel (fine_box_of), is tested."""
+    s = _int("supersample", supersample, 1)
+    br0, br1, bc0, bc1 = (_int("box", v, 0) for v in box)
+    inside = np.zeros((max(br1 - br0, 0), max(bc1 - bc0, 0)), bool)
     if region_mm is None or region_mm.is_empty:
         return inside
     scale, x0, y1 = (float(transform[k]) for k in ("scale_mm_per_px", "x0_px", "y1_px"))
-    minx, miny, maxx, maxy = region_mm.bounds
-    c0 = max(math.floor((minx / scale + x0) * s) - 1, 0)
-    c1 = min(math.ceil((maxx / scale + x0) * s) + 1, w * s)
-    r0 = max(math.floor((y1 - maxy / scale) * s) - 1, 0)
-    r1 = min(math.ceil((y1 - miny / scale) * s) + 1, h * s)
+    r0, r1, c0, c1 = fine_box_of(region_mm, transform, s)
+    c0, c1 = max(c0, bc0), min(c1, bc1)
+    r0, r1 = max(r0, br0), min(r1, br1)
     if c0 >= c1 or r0 >= r1:
         return inside
     region_mm = shapely.from_wkb(shapely.to_wkb(region_mm))  # a copy, prepared below
@@ -291,7 +430,7 @@ def fine_inside(region_mm, transform: dict, shape: tuple[int, int],
         b = min(a + _BAND_ROWS, r1)
         y_mm = (y1 - (np.arange(a, b) + 0.5) / s) * scale
         xx, yy = np.meshgrid(x_mm, y_mm)
-        inside[a:b, c0:c1] = shapely.contains_xy(region_mm, xx, yy)
+        inside[a - br0:b - br0, c0 - bc0:c1 - bc0] = shapely.contains_xy(region_mm, xx, yy)
     return inside
 
 
@@ -317,28 +456,39 @@ def nearest_kept(labels: np.ndarray, kept: np.ndarray, where: np.ndarray) -> np.
     box = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
     lab, kp, wh = labels[box], kept[box], where[box]
     ty, tx = np.nonzero(wh)
-    best = np.full(ty.size, np.iinfo(np.int64).max, np.int64)
-    take = np.zeros(ty.size, labels.dtype)
-    for c in np.unique(lab[kp]):
-        d = d2_nearest(kp & (lab == c), ty, tx)
-        closer = d < best
-        best[closer] = d[closer]
-        take[closer] = c
+    take, _ = nearest_kept_d2(lab, kp, ty, tx)
     sub = out[box]
     sub[ty, tx] = take
     return out
 
 
+def nearest_kept_d2(labels: np.ndarray, kept: np.ndarray, ty: np.ndarray,
+                    tx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(take, d2): for each pixel (ty[n], tx[n]), the label of its nearest kept pixel and
+    the exact squared distance to it (tdmg.color.d2_nearest), a tie between labels going
+    to the lowest label (labels in ascending order, strict <). nearest_kept's arithmetic;
+    kept must have a pixel."""
+    best = np.full(ty.size, np.iinfo(np.int64).max, np.int64)
+    take = np.zeros(ty.size, labels.dtype)
+    for c in np.unique(labels[kept]):
+        d = d2_nearest(kept & (labels == c), ty, tx)
+        closer = d < best
+        best[closer] = d[closer]
+        take[closer] = c
+    return take, best
+
+
 def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line_index,
-               blur_px, grow_px, opening_px, classified=None,
+               blur_px, grow_px, opening_px, edge_px, classified=None,
                _band_rows=_CLASSIFY_BAND_ROWS) -> Traced:
     """The fine map with the drawn line traced, grown and cleaned up (module docstring).
 
     fine: smooth_labels' fine map (H * s, W * s) for the cutout's (H, W). inside: bool, the
     fine pixels inside the model outline S (fine_inside). palette_rgb: (k, 3) uint8, the
     final palette; line_index: the line color's index in it. cutout_rgb: (H, W, 3) uint8.
-    supersample: a power of two. blur_px, grow_px (>= 0) and opening_px (> 0) are in
-    source pixels. If no pixel inside S survives the opening, nothing is cleaned.
+    supersample: a power of two. blur_px, grow_px, edge_px (>= 0) and opening_px (> 0) are
+    in source pixels; edge_px is the line's least width at S's edge (step 3b; 0 leaves the
+    edge as grown). If no pixel inside S survives the opening, nothing is cleaned.
     classified: classify_fine(cutout_rgb, mask, supersample, palette_rgb, blur_px), when the
     caller has it already (trace_maps), so the full-size classification runs once per
     command; None computes it here. TraceError for any invalid argument."""
@@ -363,6 +513,7 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
     blur = _number("blur_px", blur_px)
     grow = _number("grow_px", grow_px)
     opening = _number("opening_px", opening_px, positive=True)
+    edge = _number("edge_px", edge_px)
 
     if classified is None:
         classified = classify_fine(rgb, mask, s, pal, blur, _band_rows=_band_rows)
@@ -371,6 +522,10 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
     out = fine.copy()
     out[grown] = line
     grown_px = int(np.count_nonzero(grown & ~drawn))
+    widened = edge_band(out == line, inside, edge * s)
+    out[widened] = line
+    edge_count = int(np.count_nonzero(widened))
+    del widened
 
     kept = np.zeros(out.shape, bool)
     for c in np.flatnonzero(np.bincount(out[inside])):
@@ -384,7 +539,7 @@ def trace_line(fine, supersample, *, cutout_rgb, mask, inside, palette_rgb, line
         out = filled
     out.setflags(write=False)
     return Traced(fine=out, drawn_px=int(np.count_nonzero(drawn)), grown_px=grown_px,
-                  cleaned_px=cleaned_px)
+                  edge_px=edge_count, cleaned_px=cleaned_px)
 
 
 def _classified(classified, shape: tuple[int, int], k: int) -> np.ndarray:
@@ -520,7 +675,8 @@ def model_region(mask, width_mm: float, rules: dict, printer) -> tuple[object, d
 def traced_fine(fine, supersample, block: dict, *, cutout_rgb, mask, region_mm,
                 transform: dict, palette_rgb, maps: TraceMaps | None = None) -> Traced:
     """trace_line with the values of a colors record's trace block (tdmg.colors.trace_block:
-    line_index, blur_px, grow_px and opening_px, all in source pixels at the plan's scale),
+    line_index, blur_px, grow_px, opening_px and edge_width_px as edge_px, all in source
+    pixels at the plan's scale),
     inside = fine_inside(region_mm, transform, the mask's shape, supersample). region_mm
     and transform: model_region's. The one call behind regions.png (tdmg.colors) and tdmg
     flat --colors (tdmg.colored_flat), so both get the same map from the same inputs.
@@ -541,4 +697,4 @@ def traced_fine(fine, supersample, block: dict, *, cutout_rgb, mask, region_mm,
                       inside=maps.inside, palette_rgb=palette_rgb,
                       line_index=block["line_index"], blur_px=block["blur_px"],
                       grow_px=block["grow_px"], opening_px=block["opening_px"],
-                      classified=maps.classified)
+                      edge_px=block["edge_width_px"], classified=maps.classified)

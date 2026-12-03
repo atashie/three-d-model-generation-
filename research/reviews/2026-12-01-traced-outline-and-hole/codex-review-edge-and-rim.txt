@@ -1,0 +1,38 @@
+Found **two Medium defects; no High defects**.
+
+1. **Medium — Rim cleanup can assign a farther color because the nearest kept color lies outside its window.**  
+   [src/tdmg/hole_rim.py:147](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/hole_rim.py:147)
+
+   **Reproduced:** a 20 × 20 mm square, 0.1 mm/source pixel, supersample 4, alternating 0.5 mm vertical stripes, with solid color 2 at x < 5 mm and color 3 at x ≥ 13 mm. Use `place_hole` for a 5 mm hole with 0.9 mm wall clearance, then `clean_rim` with a 0.55 mm opening.
+
+   The default window excludes color 2 and assigns removed rim pixels to color 3. Expanding the computation window—keeping the geometry, opening and eligible rim unchanged—changes **6,489 pixels** to the nearer color 2. For example, at approximately (7.1875, 16.5875) mm, the default result selects the farther right-hand color.
+
+   With the solid regions instead at x < 4 and x ≥ 16 mm, the window contains no kept pixels: cleanup silently changes nothing, although whole-map cleanup reassigns **16,906 rim pixels**.
+
+   **Suggested change:** expand the search adaptively until the nearest kept candidates are established, including sufficient opening halo. Keep the write mask restricted to the original rim. A fixed opening-sized margin cannot bound nearest-kept searches.
+
+2. **Medium — Contradictory rim pixel widths pass slicing validation with the identity unchanged.**  
+   [src/tdmg/color_slicing.py:743](C:/Users/arikt/documents/github/three-d-model-generation-/src/tdmg/color_slicing.py:743)
+
+   `_check_hole` validates presence and positivity of pixel widths, then derives reach from those same unbound values.
+
+   **Reproduced through `read_colored`, using complete in-memory builds:**
+
+   - Double an untraced build’s `rim.opening_px` and recompute `reach_px`. Accepted while `opening_mm` remains 0.55.
+   - Change a traced build’s `rim.edge_width_px` to **0.001**. Accepted while `trace.edge_width_mm` remains 0.55.
+
+   Both retain the original identity, `colorflat_id`, output bytes and hashes. These are contradictory execution records, independently of the previously acknowledged lack of mesh verification.
+
+   **Suggested change:** bind the plan’s source-pixel scale and rim widening parameters to the identity, then validate both pixel widths against their recorded millimetre values. Use the plan’s scale, which can differ from the geometry transform’s scale.
+
+Read-only verification performed:
+
+- `python -B -m pytest --noconftest -p no:cacheprovider --capture=sys -q tests/test_color_trace.py tests/test_hole_rim.py tests/test_rules.py`: **205 passed**.
+- In-memory replay of `compare_drop_keep_bytes.py`’s workload against `1a7d949`: **213 files, zero byte differences**.
+- In-memory drop, keep, widen, gap and trace builds; preview/build trace equality and rim reach/hole/groove preservation checks passed.
+- Synthetic 8512 × 8064 `edge_band` benchmark: **4.47 seconds, 0.62 GiB peak process RSS**. This was not a full-job benchmark.
+- Inspected the diff, prior reviews, specifications and evidence. The cited rule locators exist and support the stated empirical/measured classification.
+
+No files were modified. No real slicer or full-job rebuild was run.
+
+**Most important remaining change:** make rim color reassignment independent of the computation window.
