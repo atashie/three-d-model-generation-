@@ -313,7 +313,7 @@ Linked from kept records: `docs/plans/2026-11-16-restructure-design.md`, `resear
 
 ### `docs/plans/2026-11-19-widen-lines-design.md`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 626
+- `.claude/skills/make-print/SKILL.md` (doc): lines 631
 - `docs/STATUS.md` (status): lines 239
 - `docs/guide/pipeline-and-gate.md` (doc): lines 465
 - `docs/plans/2026-11-19-widen-lines.md` (record): lines 12, 64, 338
@@ -959,7 +959,7 @@ Linked from kept records: `docs/plans/2026-11-19-widen-lines-design.md`, `docs/p
 
 ### `research/verification/2026-12-01-traced-outline`
 
-- `.claude/skills/make-print/SKILL.md` (doc): lines 361
+- `.claude/skills/make-print/SKILL.md` (doc): lines 366
 - `docs/STATUS.md` (status): lines 305, 332
 - `docs/design/color.md` (doc): lines 90, 166
 - `docs/guide/pipeline-and-gate.md` (doc): lines 534, 557
@@ -1307,8 +1307,8 @@ References this script could not tie to one record: a built path that stops at a
 
 | File | Line | Text | Why |
 |---|---|---|---|
-| `.claude/skills/make-print/SKILL.md` | 623 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
-| `.claude/skills/make-print/SKILL.md` | 625 | `research/verification/DATE-TOPIC/` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 628 | `docs/plans/DATE-TOPIC-design.md` | names no record in the tree |
+| `.claude/skills/make-print/SKILL.md` | 630 | `research/verification/DATE-TOPIC/` | names no record in the tree |
 | `README.md` | 77 | `research/README.md` | names no record in the tree |
 | `docs/PLAN.md` | 165 | `research/README.md` | names no record in the tree |
 | `docs/STATUS.md` | 8 | `research/README.md` | names no record in the tree |

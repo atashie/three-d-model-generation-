@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-07 (`roadie-holiday-ornament` rebuilt on 621d077 with a 2 mm hole at the owner's request: face up PRINTABLE, face down NOT CERTIFIED; waiting for the owner's colors confirmation and print, see item 11).
+**Last updated:** 2026-12-07 (`roadie-holiday-ornament` with a 2 mm hole printed face up and confirmed; a couple of the fine traced lines printed incompletely; finish waits for the owner, see item 11).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -285,8 +285,8 @@ has been measured with calipers, and strength is not judged.
       "untested in print" for widen.
     - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
 
-11. **`roadie-holiday-ornament`: built and sliced, face up PRINTABLE; waiting for the
-    owner to confirm the colors again and to print face up.** A Christmas-ornament
+11. **`roadie-holiday-ornament`: printed face up (2026-12-07), "overall all acceptible";
+    `tdmg finish` waits for the owner.** A Christmas-ornament
     Roadie (R2, 60 mm, the same width as the other Roadies; 3 mm thick, which Claude
     chose from the owner's "Use the same size guidelines as we did for the other
     roadies"; the owner may change it). Source: a
@@ -367,13 +367,13 @@ has been measured with calipers, and strength is not judged.
       face down NOT CERTIFIED (first layer); the slicer estimates about 31 min and 5.05 g.
       Filaments: 1 red `#db292c` (base), 2 `#394a3f` the outline (load black), 3 white
       `#fcfdfd`, 4 yellow `#fadd1f`. The build and slice took about 10 minutes.
-    - **Next:** the colors confirmation of 2026-12-02 is stale (`colors.json` changed
-      with the edge widening); show `regions.png` and `top.png` and record the owner's new
-      words with `tdmg job confirm --subject colors`. Then the owner prints face up from
-      `colored_flat/model.3mf`; record the print confirmation, then `tdmg finish` with
-      the separate purge permission. Untested in print: the 0.5 mm line (0.55 mm at the
-      edge), the 2 mm hole (a ribbon will not fit; a thread or a wire hook will), how
-      level it hangs.
+    - **Printed (2026-12-07), face up on the AMS.** Colors confirmed again ("looks
+      good", confirmation 3) and the print confirmed (confirmation 4): "1) looks good. 2) printed face up. 3) It looked good, though a couple of the fine lines printed incompletely; overall all acceptible though". The first
+      print of a traced outline: by the owner's eye, a couple of the fine (0.5 mm) lines
+      printed incompletely; not measured, and no rule's validation changes. Still
+      untested: how the 2 mm hole prints and how level it hangs.
+    - **Next:** `tdmg finish` needs the owner's answer to "may the design be public?"
+      and the separate purge permission in their own words.
     - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is
       an ordinary color, smooth and in place, but parts under 0.4 mm are cleaned away.
 

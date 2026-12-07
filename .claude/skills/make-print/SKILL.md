@@ -335,6 +335,11 @@ uv run tdmg job set NAME colors.width_mm=60
    - **Face up is the face to expect** for a traced plan. The 0.55 mm edge width was
      measured for face up; face down, the first layer needed about 0.70 mm, so a traced
      plan is expected to be NOT CERTIFIED face down. Say this before the build.
+   - **What the first print showed** (`roadie-holiday-ornament`, 0.5 mm line, face up,
+     2026-12-07): "It looked good, though a couple of the fine lines printed
+     incompletely; overall all acceptible though". Tell the owner to expect a few of the
+     thinnest lines to break up; a wider `colors.outline_width_mm` or a wider print is
+     the way to thicken them (untested).
    - Find the line's color number in `regions.png` (the extracted colors' list) and set
      `colors.outline_color` to it. Set `colors.extract` to the number of colors including
      the line, so the soft fringe between the line and a color does not become a color of
