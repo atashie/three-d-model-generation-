@@ -388,18 +388,24 @@ uv run tdmg job set NAME colors.width_mm=60
    ```
 
    **For an ornament, or anything that hangs,** ask whether it needs a hanging hole, and
-   what it will hang from. Ask for the hole's diameter in mm; there is no default. As a
-   guide: a string or a wire hook needs about 3 mm, a ribbon about 5 mm (the owner chose
-   5 mm for a ribbon on `roadie-holiday-ornament`). Then set it:
+   what it will hang from. Ask for the hole's diameter in mm; there is no default. The
+   smallest allowed is 2.0 mm (`fdm.hole.min_diameter`). As a guide: a thread, a string
+   or a wire hook fits 2-3 mm, a ribbon needs about 5 mm. **Say how big that looks on
+   the model:** on the 60 mm `roadie-holiday-ornament` the owner first chose 5 mm for a
+   ribbon, then saw `top.png` and said "the hole is too big by far (make it about a
+   quarter its current size)". A quarter (1.25 mm) is below the 2.0 mm rule, so the job
+   now has 2 mm. Then set it:
 
    ```bash
-   uv run tdmg job set NAME colored_flat.hole_mm=5
+   uv run tdmg job set NAME colored_flat.hole_mm=2
    ```
 
    Tell the owner:
    - The hole goes on the vertical line through the model's balance point, as high as
      it fits with 0.9 mm of plastic (`fdm.wall.min_thickness`) to every edge, so the
-     model hangs level. That may not be the highest point of the model. The hole is
+     model hangs level. That may not be the highest point of the model. A smaller hole
+     therefore sits higher by itself (on the ornament, 5 mm to 2 mm moved the centre up
+     2.9 mm); it cannot go higher than that 0.9 mm wall without a rule change. The hole is
      plain: no outline ring around it. A color strip left too thin to print at the
      hole's edge (under 0.55 mm) takes the nearest other color, and a traced line that
      meets the hole is widened to 0.55 mm there, as at the outer edge.
@@ -414,6 +420,8 @@ uv run tdmg job set NAME colors.width_mm=60
      through the model. So a thickness below 2 mm or above 6 mm makes it UNKNOWN, and
      the verdict NOT CERTIFIED. Say this when you ask for the thickness.
    - Holes print slightly smaller than drawn; how much on the A1 is untested.
+   - Changing only the hole reruns the model build and the slice (about 10 minutes on
+     the ornament); the colors and their confirmation are not affected.
 
 **Waits for the owner:** each style choice, that the colors are right, in their words,
 the thickness, and the hole's diameter if it hangs.
@@ -584,7 +592,15 @@ OK to commit.
   Printing a NOT CERTIFIED file is the owner's choice, after you explain the risk. If a
   rule seems wrong, say so and leave the change to a separate, reviewed piece of work.
 - **A confirmation is stale:** a file it covers changed (for example after a new
-  `job set`). Show the owner the new preview and ask them to confirm again.
+  `job set`, or a tdmg code change that alters `regions.png`). Show the owner the new
+  preview and ask them to confirm again.
+- **"job NAME is locked: ... .lock exists":** another `job run` or `job set` may still
+  be running. Check for a running `tdmg` process first (PowerShell: `Get-CimInstance
+  Win32_Process | Where-Object { $_.CommandLine -match 'tdmg' }`). Wait for it
+  (`Wait-Process -Id PID -Timeout 590`); never delete the `.lock` while a tdmg process
+  lives. On 2026-12-03 a background `job run` was reported "completed" at once, with an
+  empty log, while it was still running; a second run then hit the lock. Judge a run by
+  the process and the lock, not by the background notice.
 - **The rebuild differs at finish (exit 1):** stop. Nothing was published or deleted.
   Tell the owner what differs. Do not retry with changes, and do not purge. The owner's
   print confirmation covers the file they printed only.

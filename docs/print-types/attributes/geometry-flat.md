@@ -131,8 +131,8 @@ None specific to flat geometry. The Phase 1 dimensional check, three caliper mea
 - **Sliced and printed, not measured:** the owner's Roadie and Oddie slice with every
   F3 check passing. The owner printed the smoothed Roadie STL, sliced in Bambu Studio,
   and judged it "great" by eye; no caliper measurements exist.
-- **The hanging hole is not printed.** How undersized a 5 mm hole prints on the A1 is
-  untested, and so is how level the model hangs.
+- **The hanging hole is not printed.** How undersized a hole prints on the A1 (2 mm on
+  the ornament now, 5 mm before) is untested, and so is how level the model hangs.
 - **R1 has no hole:** the keychain loop for single-color prints is not built.
 - **Glue plates:** the hole is cut in the glue bodies too, but nothing checks a glue
   piece's hole edge.

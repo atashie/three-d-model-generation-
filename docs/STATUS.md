@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-02 (the traced line widened at the model's outer edge (`traced-outline/3`, rule `color.outline.trace_edge_width` 0.55 mm) and the colors at a hanging hole's rim cleaned again (`hole-rim/1`), not committed; on `roadie-holiday-ornament` (a scratch copy) face up is now PRINTABLE, face down NOT CERTIFIED, see item 11).
+**Last updated:** 2026-12-07 (`roadie-holiday-ornament` rebuilt on 621d077 with a 2 mm hole at the owner's request: face up PRINTABLE, face down NOT CERTIFIED; waiting for the owner's colors confirmation and print, see item 11).
 
 Keep this page current. A new session reads it right after `CLAUDE.md`, and it is the
 only memory that travels between machines. It holds the current state only. Why things
@@ -285,9 +285,11 @@ has been measured with calipers, and strength is not judged.
       "untested in print" for widen.
     - The job `roadie-thanksgiving` (git-ignored) stays until the owner finishes it.
 
-11. **`roadie-holiday-ornament`: both features built, Codex-reviewed and pushed
-    (2026-12-02); the rerun with the owner is next.** A Christmas-ornament
-    Roadie (R2, 60 mm, the same width as the other Roadies; thickness not set). Source: a
+11. **`roadie-holiday-ornament`: built and sliced, face up PRINTABLE; waiting for the
+    owner to confirm the colors again and to print face up.** A Christmas-ornament
+    Roadie (R2, 60 mm, the same width as the other Roadies; 3 mm thick, which Claude
+    chose from the owner's "Use the same size guidelines as we did for the other
+    roadies"; the owner may change it). Source: a
     generated JPEG (generator "gemini"), Roadie in a Santa hat on a brown disc; the owner
     wants "only the bird.", the outline black, and "a small \"hole\" to loop string or an
     ornament hanger".
@@ -330,7 +332,7 @@ has been measured with calipers, and strength is not judged.
       Evidence: `research/verification/2026-12-01-traced-outline/README.md`, addendum
       "The outer edge (2026-12-02)". The owner chose "Fix outer edge + hole
       (Recommended)"; face up is the target face.
-    - **Built (not committed):** `traced-outline/3` widens the line inward to at least
+    - **Built (621d077, pushed):** `traced-outline/3` widens the line inward to at least
       `color.outline.trace_edge_width` (0.55 mm, a tool limit of the pinned OrcaSlicer, software-measured, face up
       only) wherever it touches the outer edge (`tdmg.color_trace.edge_band`), before
       the cleanup; `tdmg.hole_rim` (`hole-rim/1`) cleans the colors at the hole's rim
@@ -356,9 +358,22 @@ has been measured with calipers, and strength is not judged.
       0.70 mm), as measured. The fold line left of the hole joins the black wedge with
       no neck. With the rim at 0.4 mm, face up had failed on 21 samples on
       red 0.48 mm wide at the rim. The edge width was not tuned.
-    - **Next:** commit on the owner's say-so, then Task 15 with the owner: rerun the job
-      (old trace and holed records are refused), confirm the colors again
-      (`regions.png` changed along the outer edge), build, slice and print face up.
+    - **The job, 2026-12-03 (revision 25):** rerun on 621d077 with a 5 mm hole: face up
+      PRINTABLE, face down NOT CERTIFIED on its first layer. The owner then said: "great effort, but the hole is too big by far (make it about a quarter its current size) and can be moved up slightly".
+      A quarter (1.25 mm) is below `fdm.hole.min_diameter` (2.0 mm), so the hole is now
+      2 mm, the smallest allowed (`colored_flat.hole_mm=2`). It sits as high as it fits,
+      so it moved up by itself: centre y 49.36 to 52.22 mm, 0.904 mm of plastic to the edge
+      (higher needs a thinner wall than `fdm.wall.min_thickness`). Face up PRINTABLE,
+      face down NOT CERTIFIED (first layer); the slicer estimates about 31 min and 5.05 g.
+      Filaments: 1 red `#db292c` (base), 2 `#394a3f` the outline (load black), 3 white
+      `#fcfdfd`, 4 yellow `#fadd1f`. The build and slice took about 10 minutes.
+    - **Next:** the colors confirmation of 2026-12-02 is stale (`colors.json` changed
+      with the edge widening); show `regions.png` and `top.png` and record the owner's new
+      words with `tdmg job confirm --subject colors`. Then the owner prints face up from
+      `colored_flat/model.3mf`; record the print confirmation, then `tdmg finish` with
+      the separate purge permission. Untested in print: the 0.5 mm line (0.55 mm at the
+      edge), the 2 mm hole (a ribbon will not fit; a thread or a wire hook will), how
+      level it hangs.
     - Measured on the way: with `extract: 4` and `outline_color: none`, the outline is
       an ordinary color, smooth and in place, but parts under 0.4 mm are cleaned away.
 
@@ -388,6 +403,8 @@ R1's `F2.export_matches_geometry` checks only bounds and volume (see
 | A holed plan's glue plates do not require the hole checks, so nothing checks the glue pieces' hole edge (Task 11 review) | Open; no glue plan with a hole yet |
 | `tdmg.printed.model_section` (trimesh 5.2.0's `Mesh.section`) merges section points within 1e-5 mm, coarser than the 2^-18 mm storage grid. It made `tdmg slice` refuse `roadie-holiday-ornament` (6.9e-8 mm^2 of "open skin" from merged points along the traced line's one-grid-step edges); `open_skin_area` now uses the exact `tdmg.color_checks.mesh_section`. The layer sections in `color_gcode` and `printed` still use `model_section`; their tolerances are far coarser, so the effect is probably negligible | Found 2026-12-02; open-skin check fixed, layer sections not changed |
 | `outlines: trace` with 6 colors and the brown merged into red was refused at 3 mm ("2 pinch points remain"); the chosen extract-4 plan builds | Known issue, not pursued |
+| `tdmg.hole_rim.check_thin` (the rim cleanup's postcondition) runs on the whole map when the traced line is one piece: about 4 minutes of each holed trace build on the ornament | Known cost, not optimised |
+| On 2026-12-03 a background `tdmg job run` (Claude Code's Bash tool, Git Bash) was reported finished at once with an empty log while it kept running; a second run hit the job's `.lock`. The make-print skill now says to judge a run by its process and the lock | Seen once; cause not known |
 
 ## Owner decisions, in short
 

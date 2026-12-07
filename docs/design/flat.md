@@ -49,8 +49,11 @@ width and thickness, and gate the written STL. The multicolor version
     area centroid of the model's outline, as high as it fits with
     `fdm.wall.min_thickness` to every edge, never moved off the line. It is cut after
     the colors are placed, with no outline ring around it.
-  - **No default diameter:** the owner gives the number (5 mm for a ribbon on the
-    ornament). Unset means no hole, and records stay byte-identical.
+  - **No default diameter:** the owner gives the number. Unset means no hole, and
+    records stay byte-identical. On the ornament the owner first chose 5 mm for a
+    ribbon, then, after seeing `top.png` (2026-12-03): "great effort, but the hole is too big by far (make it about a quarter its current size) and can be moved up slightly". A quarter of 5 mm is
+    below `fdm.hole.min_diameter` (2.0 mm), so the job has 2 mm, the smallest allowed;
+    being smaller, it sits 2.9 mm higher on the same vertical.
   - **Not above the balance point is refused** (plan question 9): the model would hang
     upside down. The message names both heights.
   - **Two checks, required only with a hole** (question 10): `F2.hole_diameter` and

@@ -785,6 +785,9 @@ before.
   face up is PRINTABLE (`F3.edge_coverage` worst gap 0.172 mm) and face down NOT
   CERTIFIED on its first layer (1.396 mm, 37.4%). With the rim opened at 0.4 mm instead, face up had failed on
   21 edge samples on red pieces about 0.48 mm wide at the rim.
+  The owner then found 5 mm "too big by far" (2026-12-03); with 2 mm (the rule's
+  smallest) the centre is 2.86 mm higher, at y = 52.22 mm, with 0.904 mm of plastic to the
+  edge; the rim cleaned 2,891 fine pixels; face up is still PRINTABLE.
 
 **Outputs:** `ams-base.stl` and `ams-color-<i>-<rrggbb>.stl` (one per inlay color),
 `model.3mf` (the same AMS bodies as one multicolor 3MF: one object with one closed shell

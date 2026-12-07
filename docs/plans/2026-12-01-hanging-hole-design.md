@@ -75,8 +75,9 @@ The owner chose its form on 2026-12-01 (below).
 
 ## Not covered, and untested
 
-- Holes print slightly undersized (`fdm.hole.min_diameter`'s summary); how much at 5 mm
-  on the A1 is untested.
+- Holes print slightly undersized (`fdm.hole.min_diameter`'s summary); how much on the
+  A1 is untested (5 mm when this was written; the job now has 2 mm, see the addendum of
+  2026-12-03).
 - How level it hangs is untested: the centroid ignores the small density differences
   between filament colors.
 - A hole placed by a point the owner picks, a ring around the hole, and R1 holes: not
@@ -101,3 +102,19 @@ as at the outer edge. (Changed 2026-12-03, after the Codex reviews of the build:
 postcondition now refuses a hole whose cleanup would still leave a new piece too thin to
 print; `tdmg.hole_rim` has the method.) Away from the hole the fine map is unchanged, so `top.png` equals
 `regions.png` except at the hole, which `regions.png` does not show.
+
+## Addendum 2026-12-03: a smaller hole
+
+**The owner, after seeing the 5 mm hole in `top.png`:** "great effort, but the hole is too big by far (make it about a quarter its current size) and can be moved up slightly". Then: "Please proceed as you see fit, following those instructions, until the new model is generated".
+
+**Done:** a quarter of 5 mm (1.25 mm) is below `fdm.hole.min_diameter` (2.0 mm), and no
+rule was changed, so the job was set to `colored_flat.hole_mm=2`, the smallest allowed.
+The design is unchanged: the hole still sits as high as it fits on the balance vertical,
+so the smaller hole moved up by itself. Its centre went from y = 49.36 mm to 52.22 mm
+(2.86 mm up), with 0.904 mm of plastic to the edge (`fdm.wall.min_thickness` 0.9 mm), so
+it cannot go higher without a thinner wall. The rim cleaned 2,891 fine pixels (14,427 at
+5 mm) and widened none. Sliced: face up PRINTABLE, face down NOT CERTIFIED on its first
+layer, as before; about 31 minutes and 5.05 g (the slicer's own estimate).
+
+**For a ribbon,** 2 mm is too small; a thread, a string or a wire hook fits. How much
+under 2 mm it prints on the A1 is untested.
